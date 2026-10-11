@@ -1,0 +1,28 @@
+{
+  "title": "Sample greetings",
+  "description": "A tiny Spanish–English set to try Fossquiz",
+  "languageAName": "Spanish",
+  "languageBName": "English",
+  "cards": [
+    {
+      "languageA": "hola",
+      "languageB": "hello",
+      "notes": "Informal greeting"
+    },
+    {
+      "languageA": "adiós",
+      "languageB": "goodbye",
+      "notes": ""
+    },
+    {
+      "languageA": "por favor",
+      "languageB": "please",
+      "notes": ""
+    },
+    {
+      "languageA": "gracias",
+      "languageB": "thank you",
+      "notes": "Reply: de nada"
+    }
+  ]
+}

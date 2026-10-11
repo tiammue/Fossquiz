@@ -1,0 +1,102 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Parse version from tag
+        id: version
+        shell: bash
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          VERSION="${TAG#v}"
+          if [[ ! "$VERSION" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            echo "Tag must look like v1.2.3, got: $TAG"
+            exit 1
+          fi
+          MAJOR="${BASH_REMATCH[1]}"
+          MINOR="${BASH_REMATCH[2]}"
+          PATCH="${BASH_REMATCH[3]}"
+          CODE=$((MAJOR * 10000 + MINOR * 100 + PATCH))
+          echo "version_name=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "version_code=$CODE" >> "$GITHUB_OUTPUT"
+          echo "Building $VERSION ($CODE)"
+
+      - name: Decode keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          test -n "$KEYSTORE_BASE64"
+          test -n "$KEYSTORE_PASSWORD"
+          test -n "$KEY_ALIAS"
+          test -n "$KEY_PASSWORD"
+          mkdir -p keystore
+          echo "$KEYSTORE_BASE64" | base64 -d > keystore/fossquiz-release.jks
+          printf 'storeFile=keystore/fossquiz-release.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+            "$KEYSTORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > keystore.properties
+
+      - name: Build signed release APK
+        env:
+          UPDATE_TOKEN: ${{ secrets.UPDATE_GITHUB_TOKEN }}
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease \
+            -PVERSION_NAME=${{ steps.version.outputs.version_name }} \
+            -PVERSION_CODE=${{ steps.version.outputs.version_code }} \
+            -PUPDATE_REPO=${{ github.repository }} \
+            -PUPDATE_TOKEN="${UPDATE_TOKEN}"
+
+      - name: Prepare artifacts
+        id: artifacts
+        shell: bash
+        run: |
+          VERSION="${{ steps.version.outputs.version_name }}"
+          CODE="${{ steps.version.outputs.version_code }}"
+          mkdir -p dist
+          APK_SRC=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          APK_NAME="Fossquiz-${VERSION}.apk"
+          cp "$APK_SRC" "dist/${APK_NAME}"
+          printf '%s\n' \
+            '{' \
+            "  \"versionName\": \"${VERSION}\"," \
+            "  \"versionCode\": ${CODE}," \
+            "  \"tag\": \"${GITHUB_REF_NAME}\"," \
+            "  \"apkAssetName\": \"${APK_NAME}\"," \
+            "  \"repository\": \"${GITHUB_REPOSITORY}\"" \
+            '}' > dist/latest.json
+          echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: Fossquiz ${{ steps.version.outputs.version_name }}
+          generate_release_notes: true
+          files: |
+            dist/${{ steps.artifacts.outputs.apk_name }}
+            dist/latest.json
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
