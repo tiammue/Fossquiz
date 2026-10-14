@@ -1,0 +1,430 @@
+package com.fossquiz.app.server
+
+import android.content.res.AssetManager
+import com.fossquiz.app.data.CardEntity
+import com.fossquiz.app.data.ImportedSet
+import com.fossquiz.app.data.StudyRepository
+import com.fossquiz.app.data.StudySetEntity
+import com.fossquiz.app.data.VocabCard
+import com.fossquiz.app.data.VocabJson
+import fi.iki.elonen.NanoHTTPD
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.util.UUID
+
+class FossquizHttpServer(
+    port: Int,
+    private val repository: StudyRepository,
+    private val assetManager: AssetManager,
+) : NanoHTTPD("0.0.0.0", port) {
+
+    private val jsonParser = Json {
+        ignoreUnknownKeys = true
+        isLenient = true
+    }
+
+    override fun serve(session: IHTTPSession): Response {
+        val uri = session.uri.trimEnd('/').ifEmpty { "/" }
+        val method = session.method
+
+        if (method == Method.OPTIONS) {
+            return corsResponse(newFixedLengthResponse(Response.Status.OK, "text/plain", ""))
+        }
+
+        return try {
+            when {
+                // Static assets
+                method == Method.GET && (uri == "/" || uri == "/index.html") ->
+                    serveAsset("web/index.html", "text/html; charset=UTF-8")
+                method == Method.GET && uri == "/style.css" ->
+                    serveAsset("web/style.css", "text/css; charset=UTF-8")
+                method == Method.GET && uri == "/app.js" ->
+                    serveAsset("web/app.js", "application/javascript; charset=UTF-8")
+                method == Method.GET && uri == "/favicon.ico" ->
+                    corsResponse(newFixedLengthResponse(Response.Status.NO_CONTENT, "image/x-icon", ""))
+
+                // API Status & Prompt
+                method == Method.GET && uri == "/api/status" ->
+                    jsonResponse(
+                        Response.Status.OK,
+                        buildJsonObject {
+                            put("status", "ok")
+                            put("app", "Fossquiz")
+                            put("version", "1.0.0")
+                        }.toString(),
+                    )
+                method == Method.GET && uri == "/api/prompt" ->
+                    jsonResponse(
+                        Response.Status.OK,
+                        buildJsonObject {
+                            put("prompt", VocabJson.LLM_PROMPT)
+                        }.toString(),
+                    )
+
+                // Sets collection
+                method == Method.GET && uri == "/api/sets" -> handleGetSets()
+                method == Method.POST && uri == "/api/import" -> handleImport(session)
+                method == Method.POST && uri == "/api/sets" -> handleCreateSet(session)
+
+                // Single set operations
+                uri.startsWith("/api/sets/") -> handleSingleSet(uri.removePrefix("/api/sets/"), method, session)
+
+                else -> jsonResponse(Response.Status.NOT_FOUND, """{"error":"Endpoint not found"}""")
+            }
+        } catch (e: Exception) {
+            jsonResponse(
+                Response.Status.INTERNAL_ERROR,
+                buildJsonObject {
+                    put("error", e.message ?: "Internal server error")
+                }.toString(),
+            )
+        }
+    }
+
+    private fun handleGetSets(): Response {
+        val library = runBlocking { repository.getAllSets() }
+        val json = buildJsonArray {
+            for (item in library) {
+                add(
+                    buildJsonObject {
+                        put("id", item.set.id)
+                        put("title", item.set.title)
+                        put("description", item.set.description)
+                        put("languageAName", item.set.languageAName.ifBlank { "Language A" })
+                        put("languageBName", item.set.languageBName.ifBlank { "Language B" })
+                        put("createdAt", item.set.createdAt)
+                        put("updatedAt", item.set.updatedAt)
+                        put("bestMatchMillis", item.set.bestMatchMillis)
+                        put("cardCount", item.cards.size)
+                    },
+                )
+            }
+        }.toString()
+        return jsonResponse(Response.Status.OK, json)
+    }
+
+    private fun handleSingleSet(subPath: String, method: Method, session: IHTTPSession): Response {
+        val segments = subPath.split('/')
+        val setId = segments[0]
+
+        if (segments.size == 1) {
+            return when (method) {
+                Method.GET -> handleGetSet(setId)
+                Method.PUT -> handleUpdateSet(setId, session)
+                Method.DELETE -> handleDeleteSet(setId)
+                else -> jsonResponse(Response.Status.METHOD_NOT_ALLOWED, """{"error":"Method not allowed"}""")
+            }
+        }
+
+        if (segments.size == 2 && segments[1] == "export" && method == Method.GET) {
+            return handleExportSet(setId)
+        }
+
+        if (segments.size == 2 && segments[1] == "match-best" && method == Method.POST) {
+            return handleUpdateBestMatch(setId, session)
+        }
+
+        if (segments.size == 4 && segments[1] == "cards" && segments[3] == "star" && method == Method.POST) {
+            val cardId = segments[2]
+            return handleToggleCardStar(setId, cardId)
+        }
+
+        return jsonResponse(Response.Status.NOT_FOUND, """{"error":"Resource not found"}""")
+    }
+
+    private fun handleGetSet(setId: String): Response {
+        val set = runBlocking { repository.getSet(setId) }
+            ?: return jsonResponse(Response.Status.NOT_FOUND, """{"error":"Set not found"}""")
+        val cards = runBlocking { repository.getCards(setId) }
+        val json = buildJsonObject {
+            put("id", set.id)
+            put("title", set.title)
+            put("description", set.description)
+            put("languageAName", set.languageAName.ifBlank { "Language A" })
+            put("languageBName", set.languageBName.ifBlank { "Language B" })
+            put("createdAt", set.createdAt)
+            put("updatedAt", set.updatedAt)
+            put("bestMatchMillis", set.bestMatchMillis)
+            put(
+                "cards",
+                buildJsonArray {
+                    for (card in cards) {
+                        add(
+                            buildJsonObject {
+                                put("id", card.id)
+                                put("setId", card.setId)
+                                put("languageA", card.languageA)
+                                put("languageB", card.languageB)
+                                put("notes", card.notes)
+                                put("position", card.position)
+                                put("starred", card.starred)
+                            },
+                        )
+                    }
+                },
+            )
+        }.toString()
+        return jsonResponse(Response.Status.OK, json)
+    }
+
+    private fun handleImport(session: IHTTPSession): Response {
+        val body = extractBody(session)
+        if (body.isBlank()) {
+            return jsonResponse(Response.Status.BAD_REQUEST, """{"error":"No JSON content provided"}""")
+        }
+        val fallbackTitle = session.parameters["title"]?.firstOrNull()?.takeIf { it.isNotBlank() } ?: "Imported vocabulary"
+        val parsed = try {
+            VocabJson.parse(body, fallbackTitle)
+        } catch (e: Exception) {
+            return jsonResponse(
+                Response.Status.BAD_REQUEST,
+                buildJsonObject {
+                    put("error", e.message ?: "Failed to parse vocabulary JSON")
+                }.toString(),
+            )
+        }
+
+        val ids = runBlocking { repository.importAll(parsed) }
+        val totalCards = parsed.sumOf { it.cards.size }
+
+        return jsonResponse(
+            Response.Status.OK,
+            buildJsonObject {
+                put("success", true)
+                put("importedCount", parsed.size)
+                put("cardCount", totalCards)
+                put(
+                    "setIds",
+                    buildJsonArray {
+                        for (id in ids) add(JsonPrimitive(id))
+                    },
+                )
+            }.toString(),
+        )
+    }
+
+    private fun handleCreateSet(session: IHTTPSession): Response {
+        val body = extractBody(session)
+        if (body.isBlank()) {
+            return jsonResponse(Response.Status.BAD_REQUEST, """{"error":"No JSON content provided"}""")
+        }
+        val obj = try {
+            jsonParser.parseToJsonElement(body).jsonObject
+        } catch (e: Exception) {
+            return jsonResponse(Response.Status.BAD_REQUEST, """{"error":"Invalid JSON"}""")
+        }
+
+        val title = obj["title"]?.jsonPrimitive?.content?.trim().orEmpty().ifBlank { "New Set" }
+        val description = obj["description"]?.jsonPrimitive?.content?.trim().orEmpty()
+        val langA = obj["languageAName"]?.jsonPrimitive?.content?.trim().orEmpty().ifBlank { "Language A" }
+        val langB = obj["languageBName"]?.jsonPrimitive?.content?.trim().orEmpty().ifBlank { "Language B" }
+
+        val cardsElement = obj["cards"] as? JsonArray ?: JsonArray(emptyList())
+        val vocabCards = cardsElement.mapNotNull { element ->
+            val cardObj = element as? JsonObject ?: return@mapNotNull null
+            val a = cardObj["languageA"]?.jsonPrimitive?.content?.trim().orEmpty()
+            val b = cardObj["languageB"]?.jsonPrimitive?.content?.trim().orEmpty()
+            val notes = cardObj["notes"]?.jsonPrimitive?.content?.trim().orEmpty()
+            if (a.isNotBlank() && b.isNotBlank()) VocabCard(a, b, notes) else null
+        }
+
+        val imported = ImportedSet(
+            title = title,
+            description = description,
+            languageAName = langA,
+            languageBName = langB,
+            cards = vocabCards,
+        )
+
+        val ids = runBlocking { repository.importAll(listOf(imported)) }
+        val newId = ids.firstOrNull() ?: UUID.randomUUID().toString()
+
+        return jsonResponse(
+            Response.Status.OK,
+            buildJsonObject {
+                put("success", true)
+                put("id", newId)
+            }.toString(),
+        )
+    }
+
+    private fun handleUpdateSet(setId: String, session: IHTTPSession): Response {
+        val body = extractBody(session)
+        val obj = try {
+            jsonParser.parseToJsonElement(body).jsonObject
+        } catch (e: Exception) {
+            return jsonResponse(Response.Status.BAD_REQUEST, """{"error":"Invalid JSON"}""")
+        }
+
+        val existing = runBlocking { repository.getSet(setId) }
+            ?: return jsonResponse(Response.Status.NOT_FOUND, """{"error":"Set not found"}""")
+
+        val title = obj["title"]?.jsonPrimitive?.content?.trim().orEmpty().ifBlank { existing.title }
+        val description = obj["description"]?.jsonPrimitive?.content?.trim() ?: existing.description
+        val langA = obj["languageAName"]?.jsonPrimitive?.content?.trim().orEmpty().ifBlank { existing.languageAName }
+        val langB = obj["languageBName"]?.jsonPrimitive?.content?.trim().orEmpty().ifBlank { existing.languageBName }
+
+        val cardsArray = obj["cards"] as? JsonArray
+        val now = System.currentTimeMillis()
+
+        val updatedSet = existing.copy(
+            title = title,
+            description = description,
+            languageAName = langA,
+            languageBName = langB,
+            updatedAt = now,
+        )
+
+        val updatedCards = if (cardsArray != null) {
+            cardsArray.mapIndexedNotNull { index, element ->
+                val cardObj = element as? JsonObject ?: return@mapIndexedNotNull null
+                val id = cardObj["id"]?.jsonPrimitive?.content?.trim().orEmpty().ifBlank { UUID.randomUUID().toString() }
+                val a = cardObj["languageA"]?.jsonPrimitive?.content?.trim().orEmpty()
+                val b = cardObj["languageB"]?.jsonPrimitive?.content?.trim().orEmpty()
+                val notes = cardObj["notes"]?.jsonPrimitive?.content?.trim().orEmpty()
+                val starred = cardObj["starred"]?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: false
+                if (a.isNotBlank() && b.isNotBlank()) {
+                    CardEntity(
+                        id = id,
+                        setId = setId,
+                        languageA = a,
+                        languageB = b,
+                        notes = notes,
+                        position = index,
+                        starred = starred,
+                    )
+                } else null
+            }
+        } else {
+            runBlocking { repository.getCards(setId) }
+        }
+
+        runBlocking { repository.save(updatedSet, updatedCards) }
+
+        return jsonResponse(Response.Status.OK, """{"success":true}""")
+    }
+
+    private fun handleDeleteSet(setId: String): Response {
+        runBlocking { repository.deleteSet(setId) }
+        return jsonResponse(Response.Status.OK, """{"success":true}""")
+    }
+
+    private fun handleToggleCardStar(setId: String, cardId: String): Response {
+        val cards = runBlocking { repository.getCards(setId) }
+        val target = cards.find { it.id == cardId }
+            ?: return jsonResponse(Response.Status.NOT_FOUND, """{"error":"Card not found"}""")
+        val updated = target.copy(starred = !target.starred)
+        runBlocking { repository.updateCard(updated) }
+        return jsonResponse(
+            Response.Status.OK,
+            buildJsonObject {
+                put("success", true)
+                put("starred", updated.starred)
+            }.toString(),
+        )
+    }
+
+    private fun handleUpdateBestMatch(setId: String, session: IHTTPSession): Response {
+        val body = extractBody(session)
+        val millis = try {
+            jsonParser.parseToJsonElement(body).jsonObject["millis"]?.jsonPrimitive?.longOrNull ?: 0L
+        } catch (_: Exception) { 0L }
+
+        if (millis > 0) {
+            runBlocking { repository.setBestMatch(setId, millis) }
+        }
+        return jsonResponse(
+            Response.Status.OK,
+            buildJsonObject {
+                put("success", true)
+                put("bestMatchMillis", millis)
+            }.toString(),
+        )
+    }
+
+    private fun handleExportSet(setId: String): Response {
+        val set = runBlocking { repository.getSet(setId) }
+            ?: return jsonResponse(Response.Status.NOT_FOUND, """{"error":"Set not found"}""")
+        val cards = runBlocking { repository.getCards(setId) }
+        val json = VocabJson.export(
+            title = set.title,
+            description = set.description,
+            cards = cards.map { VocabCard(it.languageA, it.languageB, it.notes) },
+            languageAName = set.languageAName,
+            languageBName = set.languageBName,
+        )
+        val safeName = set.title.replace(Regex("[^a-zA-Z0-9.-]"), "_").take(50).ifBlank { "vocabulary" }
+        val response = newFixedLengthResponse(Response.Status.OK, "application/json; charset=UTF-8", json)
+        response.addHeader("Content-Disposition", "attachment; filename=\"$safeName.json\"")
+        return corsResponse(response)
+    }
+
+    private fun serveAsset(assetPath: String, mimeType: String): Response {
+        return try {
+            val bytes = assetManager.open(assetPath).use { it.readBytes() }
+            val response = newFixedLengthResponse(
+                Response.Status.OK,
+                mimeType,
+                ByteArrayInputStream(bytes),
+                bytes.size.toLong(),
+            )
+            corsResponse(response)
+        } catch (e: Exception) {
+            jsonResponse(Response.Status.NOT_FOUND, """{"error":"File not found"}""")
+        }
+    }
+
+    private fun extractBody(session: IHTTPSession): String {
+        val files = HashMap<String, String>()
+        try {
+            session.parseBody(files)
+        } catch (_: Exception) {}
+
+        // Check multipart uploaded files
+        for ((key, path) in files) {
+            if (key != "postData") {
+                val file = File(path)
+                if (file.exists() && file.isFile) {
+                    val content = file.readText(Charsets.UTF_8)
+                    if (content.isNotBlank()) return content
+                }
+            }
+        }
+
+        // Check postData
+        val postData = files["postData"]
+        if (!postData.isNullOrBlank()) {
+            val file = File(postData)
+            if (file.exists() && file.isFile) {
+                return file.readText(Charsets.UTF_8)
+            }
+            return postData
+        }
+
+        return session.parameters["content"]?.firstOrNull() ?: session.parameters["json"]?.firstOrNull() ?: ""
+    }
+
+    private fun jsonResponse(status: Response.IStatus, json: String): Response {
+        val response = newFixedLengthResponse(status, "application/json; charset=UTF-8", json)
+        return corsResponse(response)
+    }
+
+    private fun corsResponse(response: Response): Response {
+        response.addHeader("Access-Control-Allow-Origin", "*")
+        response.addHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+        response.addHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, Accept")
+        return response
+    }
+}

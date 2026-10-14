@@ -24,6 +24,8 @@ class StudyRepository(
         }
     }
 
+    suspend fun getAllSets(): List<LibrarySet> = observeLibrary().first()
+
     fun observeSet(id: String): Flow<StudySetEntity?> = dao.observeSet(id)
 
     fun observeCards(setId: String): Flow<List<CardEntity>> = dao.observeCards(setId)

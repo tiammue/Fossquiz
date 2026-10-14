@@ -1,6 +1,16 @@
 # Fossquiz
 
-Offline Android vocabulary trainer with Language A / Language B / Notes cards, JSON import, and study modes (flashcards, learn, match, test).
+Offline Android vocabulary trainer with Language A / Language B / Notes cards, JSON import, local web server for computer study/upload, and study modes (flashcards, learn, match, test).
+
+## Web Server (Study & Upload from Computer)
+
+You can run a local web server directly on your phone:
+- Tap **Web Server** on the home screen.
+- Start the server on port `8765` (or custom port).
+- Connect your computer to the same Wi-Fi network (or phone hotspot) and open `http://<phone-ip>:8765`.
+- **Upload stuff**: Drag & drop JSON files or paste vocabulary to import directly into the phone's Room database.
+- **Quiz yourself**: Practice with Flashcards (keyboard shortcuts, 3D flips), interactive Quiz / Test (written input & multiple choice with smart grading), Match game, and Learn mastery mode right in your desktop browser.
+- **100% offline**: Everything is served from the phone over your local network—no internet or cloud services required.
 
 ## Release signing (keep the key)
 

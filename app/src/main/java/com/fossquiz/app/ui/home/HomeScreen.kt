@@ -8,18 +8,22 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.FloatingActionButton
@@ -40,10 +44,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -52,6 +59,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
 import com.fossquiz.app.data.LibrarySet
 import com.fossquiz.app.data.StudyRepository
+import com.fossquiz.app.server.WebServerManager
 import com.fossquiz.app.ui.EmptyMessage
 import com.fossquiz.app.ui.LoadingBox
 import com.fossquiz.app.ui.formatUpdated
@@ -75,7 +83,7 @@ class HomeViewModel(private val repository: StudyRepository) : ViewModel() {
     init {
         viewModelScope.launch {
             // Seed before the first library emission so the home screen doesn't flash empty.
-            runCatching { repository.seedSampleIfEmpty() }
+            runCatching { repository.seedSampleIfEmpty() }.onFailure { /* ignore */ }
             repository.observeLibrary().collect { sets ->
                 _state.update { it.copy(loaded = true, sets = sets) }
             }
@@ -98,9 +106,12 @@ fun HomeRoute(
     onOpenSet: (String) -> Unit,
     onCreate: () -> Unit,
     onImport: () -> Unit,
+    onWebServer: () -> Unit,
 ) {
     val vm = viewModel { HomeViewModel(repository) }
     val state by vm.state.collectAsState()
+    val serverState by WebServerManager.state.collectAsState()
+    val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
     var query by remember { mutableStateOf("") }
 
@@ -154,6 +165,50 @@ fun HomeRoute(
                     modifier = Modifier.padding(top = 4.dp, bottom = 16.dp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+
+                if (serverState.isRunning) {
+                    val url = serverState.urls.firstOrNull() ?: "http://localhost:${serverState.port}"
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 12.dp),
+                        onClick = onWebServer,
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = Color(0xFF1F6B4A),
+                                    modifier = Modifier.size(10.dp),
+                                ) {}
+                                Spacer(Modifier.width(10.dp))
+                                Column {
+                                    Text(
+                                        "Web server is active",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    )
+                                    Text(
+                                        url,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
+                                    )
+                                }
+                            }
+                            TextButton(onClick = { WebServerManager.stop(context) }) {
+                                Text("Stop")
+                            }
+                        }
+                    }
+                }
+
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
@@ -170,9 +225,16 @@ fun HomeRoute(
                     },
                     shape = RoundedCornerShape(16.dp),
                 )
-                TextButton(onClick = onImport, modifier = Modifier.padding(top = 4.dp)) {
-                    Icon(Icons.Filled.FileUpload, contentDescription = null)
-                    Text("Import", modifier = Modifier.padding(start = 8.dp))
+
+                Row(modifier = Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = onImport) {
+                        Icon(Icons.Filled.FileUpload, contentDescription = null)
+                        Text("Import", modifier = Modifier.padding(start = 8.dp))
+                    }
+                    TextButton(onClick = onWebServer) {
+                        Icon(Icons.Filled.Computer, contentDescription = null)
+                        Text("Web Server", modifier = Modifier.padding(start = 8.dp))
+                    }
                 }
             }
             when {
@@ -180,7 +242,7 @@ fun HomeRoute(
                 state.sets.isEmpty() -> item {
                     EmptyMessage(
                         title = "No sets yet",
-                        body = "Create a set, or import vocabulary from a JSON file. The import screen can copy a prompt for turning photos and PDFs into that file.",
+                        body = "Create a set, import vocabulary from a JSON file, or start the web server to upload from a computer.",
                         actionLabel = "Import vocabulary",
                         onAction = onImport,
                     )
@@ -199,7 +261,7 @@ fun HomeRoute(
             }
             item {
                 Text(
-                    "Nothing is uploaded. Sets live in a database on this phone.",
+                    "Nothing is uploaded to the cloud. Sets live in a database on this phone.",
                     modifier = Modifier.padding(top = 12.dp, bottom = 8.dp),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

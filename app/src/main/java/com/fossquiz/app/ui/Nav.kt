@@ -17,6 +17,7 @@ import com.fossquiz.app.data.StudyRepository
 import com.fossquiz.app.ui.edit.EditRoute
 import com.fossquiz.app.ui.home.HomeRoute
 import com.fossquiz.app.ui.imports.ImportRoute
+import com.fossquiz.app.ui.server.WebServerRoute
 import com.fossquiz.app.ui.set.SetRoute
 import com.fossquiz.app.ui.study.FlashcardRoute
 import com.fossquiz.app.ui.study.LearnRoute
@@ -27,6 +28,7 @@ import com.fossquiz.app.update.UpdateChecker
 private object Routes {
     const val Home = "home"
     const val Import = "import"
+    const val WebServer = "webserver"
     fun edit(id: String) = "edit/$id"
     fun set(id: String) = "set/$id"
     fun flash(id: String) = "flash/$id"
@@ -45,11 +47,15 @@ private fun NavHostController.openSet(id: String, popImport: Boolean = false) {
 }
 
 @Composable
-fun FossquizNav(repository: StudyRepository, updateChecker: UpdateChecker) {
+fun FossquizNav(
+    repository: StudyRepository,
+    updateChecker: UpdateChecker,
+    startDestination: String = Routes.Home,
+) {
     val nav = rememberNavController()
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Box(modifier = Modifier.widthIn(max = 760.dp).fillMaxSize()) {
-            NavHost(navController = nav, startDestination = Routes.Home) {
+            NavHost(navController = nav, startDestination = startDestination) {
                 composable(Routes.Home) {
                     HomeRoute(
                         repository = repository,
@@ -63,6 +69,11 @@ fun FossquizNav(repository: StudyRepository, updateChecker: UpdateChecker) {
                         },
                         onImport = {
                             nav.navigate(Routes.Import) {
+                                launchSingleTop = true
+                            }
+                        },
+                        onWebServer = {
+                            nav.navigate(Routes.WebServer) {
                                 launchSingleTop = true
                             }
                         },
@@ -85,6 +96,11 @@ fun FossquizNav(repository: StudyRepository, updateChecker: UpdateChecker) {
                                 }
                             }
                         },
+                    )
+                }
+                composable(Routes.WebServer) {
+                    WebServerRoute(
+                        onBack = { nav.popBackStack() },
                     )
                 }
                 composable(
