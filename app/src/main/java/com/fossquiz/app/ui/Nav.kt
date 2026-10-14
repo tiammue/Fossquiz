@@ -33,7 +33,8 @@ object Routes {
     const val WebServer = "webserver"
     fun edit(id: String) = "edit/$id"
     fun set(id: String) = "set/$id"
-    fun flash(id: String) = "flash/$id"
+    fun flash(id: String, missed: Boolean = false) =
+        if (missed) "flash/$id?missed=true" else "flash/$id"
     fun learn(id: String) = "learn/$id"
     fun match(id: String) = "match/$id"
     fun test(id: String) = "test/$id"
@@ -186,6 +187,9 @@ fun FossquizNav(
                         onFlashcards = {
                             nav.navigate(Routes.flash(setId)) { launchSingleTop = true }
                         },
+                        onFlashcardsMissed = {
+                            nav.navigate(Routes.flash(setId, missed = true)) { launchSingleTop = true }
+                        },
                         onLearn = {
                             nav.navigate(Routes.learn(setId)) { launchSingleTop = true }
                         },
@@ -201,12 +205,30 @@ fun FossquizNav(
                     )
                 }
                 composable(
+                    route = "flash/{setId}?missed={missed}",
+                    arguments = listOf(
+                        navArgument("setId") { type = NavType.StringType },
+                        navArgument("missed") {
+                            type = NavType.BoolType
+                            defaultValue = false
+                        },
+                    ),
+                ) { entry ->
+                    FlashcardRoute(
+                        repository = repository,
+                        setId = entry.arguments?.getString("setId").orEmpty(),
+                        initialMissedOnly = entry.arguments?.getBoolean("missed") ?: false,
+                        onBack = { nav.popBackStack() },
+                    )
+                }
+                composable(
                     route = "flash/{setId}",
                     arguments = listOf(navArgument("setId") { type = NavType.StringType }),
                 ) { entry ->
                     FlashcardRoute(
                         repository = repository,
                         setId = entry.arguments?.getString("setId").orEmpty(),
+                        initialMissedOnly = false,
                         onBack = { nav.popBackStack() },
                     )
                 }

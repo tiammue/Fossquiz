@@ -30,11 +30,11 @@ import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Quiz
-import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Style
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
@@ -47,11 +47,9 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -67,6 +65,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.fossquiz.app.data.CardEntity
 import com.fossquiz.app.data.FlashcardProgressManager
+import com.fossquiz.app.data.StudyMistakesManager
 import com.fossquiz.app.data.StudyRepository
 import com.fossquiz.app.data.StudySessionEntity
 import com.fossquiz.app.data.StudySetEntity
@@ -123,6 +122,7 @@ fun SetRoute(
     onBack: () -> Unit,
     onEdit: () -> Unit,
     onFlashcards: () -> Unit,
+    onFlashcardsMissed: () -> Unit = onFlashcards,
     onLearn: () -> Unit,
     onMatch: () -> Unit,
     onTest: () -> Unit,
@@ -225,6 +225,7 @@ fun SetRoute(
             onEdit = onEdit,
             onHistory = onHistory,
             onFlashcards = onFlashcards,
+            onFlashcardsMissed = onFlashcardsMissed,
             onLearn = onLearn,
             onMatch = onMatch,
             onTest = onTest,
@@ -261,15 +262,22 @@ private fun SetBody(
     onEdit: () -> Unit,
     onHistory: () -> Unit,
     onFlashcards: () -> Unit,
+    onFlashcardsMissed: () -> Unit,
     onLearn: () -> Unit,
     onMatch: () -> Unit,
     onTest: () -> Unit,
 ) {
     val context = LocalContext.current
-    var resetTrigger by remember { mutableIntStateOf(0) }
     val cardIds = remember(cards) { cards.map { it.id } }
-    val activeFlashcardProgress = remember(set.id, cardIds, resetTrigger) {
+    val validCardIds = remember(cards) { cards.map { it.id }.toSet() }
+
+    val activeFlashcardProgress = remember(set.id, cardIds) {
         FlashcardProgressManager.loadProgress(context, set.id, cardIds)
+    }
+
+    // Words you said no to at least once in the last 2 runs
+    val missedInLast2Runs = remember(set.id, validCardIds) {
+        StudyMistakesManager.getMistakesInLastRuns(context, set.id, 2, validCardIds)
     }
 
     val canStudy = playable > 0
@@ -338,14 +346,12 @@ private fun SetBody(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    "⚡ Flashcards In Progress",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                            }
+                            Text(
+                                "⚡ Flashcards In Progress",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
                             Text(
                                 "Card $currentPos of $totalInDeck ($pct%)",
                                 style = MaterialTheme.typography.labelMedium,
@@ -391,32 +397,67 @@ private fun SetBody(
                                 }
                             }
 
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                TextButton(
-                                    onClick = {
-                                        FlashcardProgressManager.clearProgress(context, set.id)
-                                        resetTrigger++
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                                ) {
-                                    Icon(Icons.Filled.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Reset", style = MaterialTheme.typography.labelMedium)
-                                }
-                                Button(
-                                    onClick = onFlashcards,
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                                ) {
-                                    Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Resume", style = MaterialTheme.typography.labelMedium)
-                                }
+                            Button(
+                                onClick = onFlashcards,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                            ) {
+                                Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Resume", style = MaterialTheme.typography.labelMedium)
                             }
                         }
                     }
                 }
             }
-        } else if (history.isNotEmpty()) {
+        }
+
+        // OPTION: PRACTICE WORDS YOU SAID NO TO IN THE LAST 2 RUNS
+        if (missedInLast2Runs.isNotEmpty()) {
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f),
+                    ),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.3f)),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                "Practice Missed Words",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                            Text(
+                                "${missedInLast2Runs.size} words you said no to in the last 2 runs",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Button(
+                            onClick = onFlashcardsMissed,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.error,
+                                contentColor = MaterialTheme.colorScheme.onError,
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        ) {
+                            Text("Practice (${missedInLast2Runs.size})", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (history.isNotEmpty()) {
             val latest = history.first()
             item {
                 Surface(

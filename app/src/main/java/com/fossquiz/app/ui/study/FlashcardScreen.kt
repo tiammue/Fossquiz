@@ -69,6 +69,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.fossquiz.app.data.CardEntity
 import com.fossquiz.app.data.FlashcardProgress
 import com.fossquiz.app.data.FlashcardProgressManager
+import com.fossquiz.app.data.StudyMistakesManager
 import com.fossquiz.app.data.StudyRepository
 import com.fossquiz.app.ui.AppScaffold
 import com.fossquiz.app.ui.EmptyMessage
@@ -80,6 +81,7 @@ import kotlin.math.roundToInt
 fun FlashcardRoute(
     repository: StudyRepository,
     setId: String,
+    initialMissedOnly: Boolean = false,
     onBack: () -> Unit,
 ) {
     val vm = viewModel(key = "flash-$setId") { SessionViewModel(repository, setId) }
@@ -120,6 +122,7 @@ fun FlashcardRoute(
                 cards = vm.cards,
                 languageAName = vm.languageAName,
                 languageBName = vm.languageBName,
+                initialMissedOnly = initialMissedOnly,
                 onBindSwapAction = { action -> onSwapLanguageAction = action },
                 onLogSession = { mode, correct, total ->
                     vm.logStudySession(mode, correct, total)
@@ -140,6 +143,7 @@ private fun FlashDeck(
     cards: List<CardEntity>,
     languageAName: String,
     languageBName: String,
+    initialMissedOnly: Boolean = false,
     onBindSwapAction: (() -> Unit) -> Unit,
     onLogSession: (mode: String, correct: Int, total: Int) -> Unit,
     onBack: () -> Unit,
@@ -147,7 +151,26 @@ private fun FlashDeck(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val initialIds = remember(cards) { cards.map { it.id } }
+    val validCardIds = remember(cards) { cards.map { it.id }.toSet() }
+
+    // Words you said no to in the last 2 runs
+    val missedInLast2Runs = remember(setId, validCardIds) {
+        StudyMistakesManager.getMistakesInLastRuns(context, setId, 2, validCardIds)
+    }
+
+    var filterMissedOnly by remember(setId, initialMissedOnly) {
+        mutableStateOf(initialMissedOnly && missedInLast2Runs.isNotEmpty())
+    }
+
+    val activeCards = remember(cards, filterMissedOnly, missedInLast2Runs) {
+        if (filterMissedOnly && missedInLast2Runs.isNotEmpty()) {
+            cards.filter { it.id in missedInLast2Runs }
+        } else {
+            cards
+        }
+    }
+
+    val initialIds = remember(activeCards) { activeCards.map { it.id } }
 
     // Synchronously load saved session to eliminate any race condition or wipe
     val saved = remember(setId, initialIds) {
@@ -168,7 +191,7 @@ private fun FlashDeck(
 
     val safeIndex = index.coerceIn(0, (order.size - 1).coerceAtLeast(0))
     val currentCardId = order.getOrNull(safeIndex)
-    val card = cards.firstOrNull { it.id == currentCardId }
+    val card = activeCards.firstOrNull { it.id == currentCardId }
 
     // Function to reliably persist current progress
     fun persist(
@@ -210,11 +233,12 @@ private fun FlashDeck(
     if (isFinished) {
         LaunchedEffect(Unit) {
             FlashcardProgressManager.clearProgress(context, setId)
+            StudyMistakesManager.recordRun(context, setId, incorrectIds)
         }
 
         val total = order.size
         val correctCount = correctIds.size
-        val incorrectCards = cards.filter { it.id in incorrectIds }
+        val incorrectCards = activeCards.filter { it.id in incorrectIds }
         val scorePercent = if (total > 0) (correctCount * 100) / total else 0
 
         FlashcardFinished(
@@ -263,6 +287,53 @@ private fun FlashDeck(
             progress = { progress },
             modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
         )
+
+        // Option to switch between All Words and Missed in Last 2 Runs
+        if (missedInLast2Runs.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (!filterMissedOnly) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.clickable {
+                        if (filterMissedOnly) {
+                            filterMissedOnly = false
+                            index = 0
+                            flipped = false
+                        }
+                    },
+                ) {
+                    Text(
+                        "All Cards (${cards.size})",
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (!filterMissedOnly) FontWeight.Bold else FontWeight.Normal,
+                    )
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (filterMissedOnly) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.clickable {
+                        if (!filterMissedOnly) {
+                            filterMissedOnly = true
+                            index = 0
+                            flipped = false
+                        }
+                    },
+                ) {
+                    Text(
+                        "Missed in last 2 runs (${missedInLast2Runs.size})",
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (filterMissedOnly) FontWeight.Bold else FontWeight.Normal,
+                        color = if (filterMissedOnly) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
 
         // Header: Card index, language direction chip, and live right/wrong scores
         Row(
@@ -551,7 +622,7 @@ private fun FlashDeck(
             }
         }
 
-        // Bottom Navigation Controls: Prev, Reset, Next (Shuffle and Star removed)
+        // Bottom Navigation Controls: Prev, Next (Reset button removed)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -569,21 +640,6 @@ private fun FlashDeck(
                 enabled = safeIndex > 0,
             ) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Previous card")
-            }
-
-            TextButton(
-                onClick = {
-                    order = initialIds
-                    index = 0
-                    flipped = false
-                    correctIds = emptySet()
-                    incorrectIds = emptySet()
-                    FlashcardProgressManager.clearProgress(context, setId)
-                },
-            ) {
-                Icon(Icons.Filled.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Reset deck", style = MaterialTheme.typography.labelMedium)
             }
 
             IconButton(
