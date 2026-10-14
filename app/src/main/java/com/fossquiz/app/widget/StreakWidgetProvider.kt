@@ -11,6 +11,7 @@ import androidx.core.content.ContextCompat
 import com.fossquiz.app.FossquizApp
 import com.fossquiz.app.MainActivity
 import com.fossquiz.app.R
+import com.fossquiz.app.data.FlashcardProgressManager
 import com.fossquiz.app.data.StreakInfo
 import com.fossquiz.app.data.StreakManager
 import kotlinx.coroutines.CoroutineScope
@@ -100,9 +101,6 @@ class StreakWidgetProvider : AppWidgetProvider() {
             val dayLabel = if (info.currentStreak == 1) "DAY STREAK" else "DAYS STREAK"
             views.setTextViewText(R.id.widget_streak_label, dayLabel)
 
-            val bestText = "Best: ${info.bestStreak} ${if (info.bestStreak == 1) "day" else "days"}"
-            views.setTextViewText(R.id.widget_best_streak, bestText)
-
             if (info.studiedToday) {
                 views.setTextViewText(R.id.widget_status_chip, "ACTIVE")
                 views.setTextColor(R.id.widget_status_chip, ContextCompat.getColor(context, R.color.widget_forest))
@@ -112,14 +110,14 @@ class StreakWidgetProvider : AppWidgetProvider() {
                 views.setTextViewText(R.id.widget_status_chip, "DUE TODAY")
                 views.setTextColor(R.id.widget_status_chip, ContextCompat.getColor(context, R.color.widget_terracotta))
                 val prompt = if (info.currentStreak > 0) {
-                    "Study today to keep your streak!"
+                    "Keep your streak going!"
                 } else {
                     "Start a study streak today!"
                 }
                 views.setTextViewText(R.id.widget_footer_text, prompt)
             }
 
-            // Click opens the app
+            // Click on widget root opens the app
             val launchIntent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             }
@@ -130,6 +128,22 @@ class StreakWidgetProvider : AppWidgetProvider() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             views.setOnClickPendingIntent(R.id.widget_root, pendingIntent)
+
+            // Resume button directly opens the last studied flashcard deck or main app
+            val lastSetId = FlashcardProgressManager.getLastStudiedSetId(context)
+            val resumeIntent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                if (!lastSetId.isNullOrBlank()) {
+                    putExtra(MainActivity.EXTRA_DESTINATION, "flash/$lastSetId")
+                }
+            }
+            val resumePendingIntent = PendingIntent.getActivity(
+                context,
+                1,
+                resumeIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            views.setOnClickPendingIntent(R.id.widget_btn_resume, resumePendingIntent)
 
             return views
         }

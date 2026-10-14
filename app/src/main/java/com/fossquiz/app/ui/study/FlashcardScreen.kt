@@ -31,10 +31,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RestartAlt
-import androidx.compose.material.icons.filled.Shuffle
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.StarBorder
-import androidx.compose.material.icons.filled.Swipe
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -86,7 +83,24 @@ fun FlashcardRoute(
     onBack: () -> Unit,
 ) {
     val vm = viewModel(key = "flash-$setId") { SessionViewModel(repository, setId) }
-    AppScaffold(title = vm.title.ifBlank { "Flashcards" }, onBack = onBack) { padding ->
+    var onSwapLanguageAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+    AppScaffold(
+        title = vm.title.ifBlank { "Flashcards" },
+        onBack = onBack,
+        actions = {
+            if (vm.ready && !vm.missing && vm.cards.isNotEmpty()) {
+                IconButton(
+                    onClick = { onSwapLanguageAction?.invoke() },
+                ) {
+                    Icon(
+                        Icons.Filled.SwapHoriz,
+                        contentDescription = "Swap language direction",
+                    )
+                }
+            }
+        },
+    ) { padding ->
         when {
             !vm.ready -> LoadingBox(Modifier.padding(padding))
             vm.missing -> EmptyMessage(
@@ -106,7 +120,7 @@ fun FlashcardRoute(
                 cards = vm.cards,
                 languageAName = vm.languageAName,
                 languageBName = vm.languageBName,
-                onToggleStar = vm::toggleStar,
+                onBindSwapAction = { action -> onSwapLanguageAction = action },
                 onLogSession = { mode, correct, total ->
                     vm.logStudySession(mode, correct, total)
                 },
@@ -126,7 +140,7 @@ private fun FlashDeck(
     cards: List<CardEntity>,
     languageAName: String,
     languageBName: String,
-    onToggleStar: (CardEntity) -> Unit,
+    onBindSwapAction: (() -> Unit) -> Unit,
     onLogSession: (mode: String, correct: Int, total: Int) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
@@ -135,49 +149,58 @@ private fun FlashDeck(
     val scope = rememberCoroutineScope()
     val initialIds = remember(cards) { cards.map { it.id } }
 
-    var order by remember(initialIds) { mutableStateOf(initialIds) }
-    var index by remember(order) { mutableIntStateOf(0) }
-    var flipped by remember { mutableStateOf(false) }
-    var correctIds by remember(order) { mutableStateOf(setOf<String>()) }
-    var incorrectIds by remember(order) { mutableStateOf(setOf<String>()) }
-    var isFinished by remember(order) { mutableStateOf(false) }
-    var resumedFromSave by remember { mutableStateOf(false) }
+    // Synchronously load saved session to eliminate any race condition or wipe
+    val saved = remember(setId, initialIds) {
+        FlashcardProgressManager.loadProgress(context, setId, initialIds)
+    }
+
+    var order by remember(setId, initialIds) { mutableStateOf(saved?.order ?: initialIds) }
+    var index by remember(setId, initialIds) { mutableIntStateOf(saved?.index ?: 0) }
+    var flipped by remember(setId, initialIds) { mutableStateOf(saved?.flipped ?: false) }
+    var correctIds by remember(setId, initialIds) { mutableStateOf(saved?.correctIds ?: emptySet()) }
+    var incorrectIds by remember(setId, initialIds) { mutableStateOf(saved?.incorrectIds ?: emptySet()) }
+    var isReversed by remember(setId, initialIds) { mutableStateOf(saved?.isReversed ?: false) }
+    var isFinished by remember(setId, initialIds) { mutableStateOf(false) }
 
     // Swipe gesture offset state
     var dragOffsetX by remember { mutableFloatStateOf(0f) }
     val animatedOffsetX = remember { Animatable(0f) }
 
-    // Auto-resume from previous session
-    LaunchedEffect(setId, initialIds) {
-        val saved = FlashcardProgressManager.loadProgress(context, setId, initialIds)
-        if (saved != null) {
-            order = saved.order
-            index = saved.index
-            flipped = saved.flipped
-            correctIds = saved.correctIds
-            incorrectIds = saved.incorrectIds
-            resumedFromSave = true
-        }
-    }
-
     val safeIndex = index.coerceIn(0, (order.size - 1).coerceAtLeast(0))
     val currentCardId = order.getOrNull(safeIndex)
     val card = cards.firstOrNull { it.id == currentCardId }
 
-    // Auto-save whenever index, flip state, or scoring changes
-    LaunchedEffect(safeIndex, flipped, correctIds, incorrectIds, order, isFinished) {
-        if (!isFinished && order.isNotEmpty()) {
+    // Function to reliably persist current progress
+    fun persist(
+        newIndex: Int = safeIndex,
+        newFlipped: Boolean = flipped,
+        newCorrect: Set<String> = correctIds,
+        newIncorrect: Set<String> = incorrectIds,
+        newReversed: Boolean = isReversed,
+        newOrder: List<String> = order,
+    ) {
+        if (!isFinished && newOrder.isNotEmpty()) {
             FlashcardProgressManager.saveProgress(
                 context,
                 FlashcardProgress(
                     setId = setId,
-                    index = safeIndex,
-                    order = order,
-                    flipped = flipped,
-                    correctIds = correctIds,
-                    incorrectIds = incorrectIds,
+                    index = newIndex,
+                    order = newOrder,
+                    flipped = newFlipped,
+                    correctIds = newCorrect,
+                    incorrectIds = newIncorrect,
+                    isReversed = newReversed,
                 ),
             )
+        }
+    }
+
+    // Register swap action with app bar
+    LaunchedEffect(isReversed, safeIndex, flipped, correctIds, incorrectIds, order) {
+        onBindSwapAction {
+            val nextRev = !isReversed
+            isReversed = nextRev
+            persist(newReversed = nextRev)
         }
     }
 
@@ -199,8 +222,8 @@ private fun FlashDeck(
             totalCount = total,
             scorePercent = scorePercent,
             incorrectCards = incorrectCards,
-            languageAName = languageAName,
-            languageBName = languageBName,
+            languageAName = if (!isReversed) languageAName else languageBName,
+            languageBName = if (!isReversed) languageBName else languageAName,
             onRestartAll = {
                 order = initialIds
                 index = 0
@@ -208,18 +231,16 @@ private fun FlashDeck(
                 correctIds = emptySet()
                 incorrectIds = emptySet()
                 isFinished = false
-                resumedFromSave = false
                 FlashcardProgressManager.clearProgress(context, setId)
             },
             onRestartMissed = {
                 if (incorrectIds.isNotEmpty()) {
-                    order = incorrectIds.toList().shuffled()
+                    order = incorrectIds.toList()
                     index = 0
                     flipped = false
                     correctIds = emptySet()
                     incorrectIds = emptySet()
                     isFinished = false
-                    resumedFromSave = false
                     FlashcardProgressManager.clearProgress(context, setId)
                 }
             },
@@ -231,6 +252,9 @@ private fun FlashDeck(
 
     val progress = ((safeIndex + 1).toFloat() / order.size.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
 
+    val frontLang = if (!isReversed) languageAName else languageBName
+    val backLang = if (!isReversed) languageBName else languageAName
+
     Column(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -240,74 +264,77 @@ private fun FlashDeck(
             modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
         )
 
-        // Resumed session indicator banner
-        if (resumedFromSave) {
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = MaterialTheme.colorScheme.tertiaryContainer,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        "Resumed session (card ${safeIndex + 1} of ${order.size})",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onTertiaryContainer,
-                    )
-                    TextButton(
-                        onClick = {
-                            FlashcardProgressManager.clearProgress(context, setId)
-                            order = initialIds
-                            index = 0
-                            flipped = false
-                            correctIds = emptySet()
-                            incorrectIds = emptySet()
-                            resumedFromSave = false
-                        },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                    ) {
-                        Text("Start over", style = MaterialTheme.typography.labelSmall)
-                    }
-                }
-            }
-        }
-
+        // Header: Card index, language direction chip, and live right/wrong scores
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 Text(
                     "Card ${safeIndex + 1} of ${order.size}",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Icon(
-                    Icons.Filled.Swipe,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                    tint = MaterialTheme.colorScheme.outline,
-                )
+
+                // Language direction badge / swap toggle
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.clickable {
+                        val nextRev = !isReversed
+                        isReversed = nextRev
+                        persist(newReversed = nextRev)
+                    },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            "$frontLang → $backLang",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Icon(
+                            Icons.Filled.SwapHoriz,
+                            contentDescription = "Swap language direction",
+                            modifier = Modifier.size(14.dp),
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (correctIds.isNotEmpty()) {
+
+            // Right & Wrong score counters
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
+                ) {
                     Text(
-                        "${correctIds.size} right",
+                        "✓ ${correctIds.size}",
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.secondary,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Bold,
                     )
                 }
-                if (incorrectIds.isNotEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f),
+                ) {
                     Text(
-                        "${incorrectIds.size} wrong",
+                        "✗ ${incorrectIds.size}",
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.error,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Bold,
                     )
                 }
             }
@@ -353,19 +380,23 @@ private fun FlashDeck(
                                     // Swipe left -> next card
                                     scope.launch {
                                         animatedOffsetX.animateTo(-400f, spring())
-                                        index = safeIndex + 1
+                                        val nextIdx = safeIndex + 1
+                                        index = nextIdx
                                         flipped = false
                                         dragOffsetX = 0f
                                         animatedOffsetX.snapTo(0f)
+                                        persist(newIndex = nextIdx, newFlipped = false)
                                     }
                                 } else if (dragOffsetX > threshold && safeIndex > 0) {
                                     // Swipe right -> previous card
                                     scope.launch {
                                         animatedOffsetX.animateTo(400f, spring())
-                                        index = safeIndex - 1
+                                        val prevIdx = safeIndex - 1
+                                        index = prevIdx
                                         flipped = false
                                         dragOffsetX = 0f
                                         animatedOffsetX.snapTo(0f)
+                                        persist(newIndex = prevIdx, newFlipped = false)
                                     }
                                 } else {
                                     // Snap back
@@ -385,9 +416,11 @@ private fun FlashDeck(
                         )
                     }
                     .clickable {
-                        // Only flip if not currently dragging
+                        // Only flip if not dragging
                         if (kotlin.math.abs(dragOffsetX) < 10f) {
-                            flipped = !flipped
+                            val nextFlipped = !flipped
+                            flipped = nextFlipped
+                            persist(newFlipped = nextFlipped)
                         }
                     },
                 shape = MaterialTheme.shapes.large,
@@ -405,7 +438,7 @@ private fun FlashDeck(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(
-                        if (showFront) languageAName.uppercase() else languageBName.uppercase(),
+                        if (showFront) frontLang.uppercase() else backLang.uppercase(),
                         style = MaterialTheme.typography.labelLarge,
                         color = if (showFront) {
                             MaterialTheme.colorScheme.primary
@@ -413,14 +446,12 @@ private fun FlashDeck(
                             Color(0xFFE7C7B4)
                         },
                     )
+
+                    val frontText = if (!isReversed) card?.languageA.orEmpty() else card?.languageB.orEmpty()
+                    val backText = if (!isReversed) card?.languageB.orEmpty() else card?.languageA.orEmpty()
+
                     Text(
-                        text = if (card == null) {
-                            ""
-                        } else if (showFront) {
-                            card.languageA
-                        } else {
-                            card.languageB
-                        },
+                        text = if (card == null) "" else if (showFront) frontText else backText,
                         modifier = Modifier.padding(top = 12.dp),
                         style = MaterialTheme.typography.headlineMedium,
                         fontFamily = FontFamily.Serif,
@@ -437,7 +468,7 @@ private fun FlashDeck(
                         )
                     }
                     Text(
-                        if (flipped) "Tap to flip back • Swipe left/right to swap cards" else "Tap to flip • Swipe left/right to swap cards",
+                        if (flipped) "Tap to flip back • Swipe left/right" else "Tap to flip • Swipe left/right",
                         modifier = Modifier.padding(top = 18.dp),
                         style = MaterialTheme.typography.labelSmall,
                         color = if (showFront) {
@@ -464,8 +495,10 @@ private fun FlashDeck(
                         correctIds = newCorrect
 
                         if (safeIndex < order.lastIndex) {
-                            index = safeIndex + 1
+                            val nextIdx = safeIndex + 1
+                            index = nextIdx
                             flipped = false
+                            persist(newIndex = nextIdx, newFlipped = false, newCorrect = newCorrect, newIncorrect = newIncorrect)
                         } else {
                             onLogSession("flashcards", newCorrect.size, order.size)
                             isFinished = true
@@ -494,8 +527,10 @@ private fun FlashDeck(
                         incorrectIds = newIncorrect
 
                         if (safeIndex < order.lastIndex) {
-                            index = safeIndex + 1
+                            val nextIdx = safeIndex + 1
+                            index = nextIdx
                             flipped = false
+                            persist(newIndex = nextIdx, newFlipped = false, newCorrect = newCorrect, newIncorrect = newIncorrect)
                         } else {
                             onLogSession("flashcards", newCorrect.size, order.size)
                             isFinished = true
@@ -516,49 +551,53 @@ private fun FlashDeck(
             }
         }
 
-        // Auxiliary controls: Prev, Star, Shuffle, Next
-        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                IconButton(
-                    onClick = {
-                        if (safeIndex > 0) {
-                            index = safeIndex - 1
-                            flipped = false
-                        }
-                    },
-                    enabled = safeIndex > 0,
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Previous card")
-                }
-                IconButton(onClick = { card?.let(onToggleStar) }, enabled = card != null) {
-                    Icon(
-                        imageVector = if (card?.starred == true) Icons.Filled.Star else Icons.Filled.StarBorder,
-                        contentDescription = if (card?.starred == true) "Unstar" else "Star",
-                        tint = if (card?.starred == true) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
-                    )
-                }
-                IconButton(onClick = {
-                    order = order.shuffled()
+        // Bottom Navigation Controls: Prev, Reset, Next (Shuffle and Star removed)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(
+                onClick = {
+                    if (safeIndex > 0) {
+                        val prevIdx = safeIndex - 1
+                        index = prevIdx
+                        flipped = false
+                        persist(newIndex = prevIdx, newFlipped = false)
+                    }
+                },
+                enabled = safeIndex > 0,
+            ) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Previous card")
+            }
+
+            TextButton(
+                onClick = {
+                    order = initialIds
                     index = 0
                     flipped = false
-                }) {
-                    Icon(Icons.Filled.Shuffle, contentDescription = "Shuffle")
-                }
-                IconButton(
-                    onClick = {
-                        if (safeIndex < order.lastIndex) {
-                            index = safeIndex + 1
-                            flipped = false
-                        }
-                    },
-                    enabled = safeIndex < order.lastIndex,
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Next card")
-                }
+                    correctIds = emptySet()
+                    incorrectIds = emptySet()
+                    FlashcardProgressManager.clearProgress(context, setId)
+                },
+            ) {
+                Icon(Icons.Filled.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Reset deck", style = MaterialTheme.typography.labelMedium)
+            }
+
+            IconButton(
+                onClick = {
+                    if (safeIndex < order.lastIndex) {
+                        val nextIdx = safeIndex + 1
+                        index = nextIdx
+                        flipped = false
+                        persist(newIndex = nextIdx, newFlipped = false)
+                    }
+                },
+                enabled = safeIndex < order.lastIndex,
+            ) {
+                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Next card")
             }
         }
     }
@@ -602,35 +641,35 @@ private fun FlashcardFinished(
                 Text(
                     "Cards to review (${incorrectCards.size}):",
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(top = 8.dp),
                 )
             }
+
             items(incorrectCards, key = { it.id }) { card ->
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.4f),
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
                     ),
                 ) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(card.languageA, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                            Text(
-                                card.languageB,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.weight(1f),
-                                textAlign = TextAlign.End,
-                            )
-                        }
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Text(
+                            "${languageAName}: ${card.languageA}",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            "${languageBName}: ${card.languageB}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
                         if (card.notes.isNotBlank()) {
                             Text(
-                                card.notes,
+                                "Notes: ${card.notes}",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = MaterialTheme.colorScheme.outline,
+                                modifier = Modifier.padding(top = 2.dp),
                             )
                         }
                     }
@@ -639,29 +678,38 @@ private fun FlashcardFinished(
         }
 
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 12.dp)) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 if (incorrectCards.isNotEmpty()) {
                     Button(
                         onClick = onRestartMissed,
                         modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                        ),
                     ) {
-                        Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Filled.Refresh, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
-                        Text("Practice missed cards (${incorrectCards.size})")
+                        Text("Practice Missed Cards (${incorrectCards.size})")
                     }
                 }
-                Button(
+
+                OutlinedButton(
                     onClick = onRestartAll,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text("Practice whole deck again")
+                    Icon(Icons.Filled.RestartAlt, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Practice Whole Deck")
                 }
-                OutlinedButton(
+
+                TextButton(
                     onClick = onBack,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text("Back to set")
+                    Text("Back to Set")
                 }
             }
         }

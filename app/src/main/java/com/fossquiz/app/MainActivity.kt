@@ -7,12 +7,17 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.fossquiz.app.server.WebServerService
 import com.fossquiz.app.ui.FossquizNav
+import com.fossquiz.app.ui.Routes
 import com.fossquiz.app.ui.theme.FossquizTheme
 
 class MainActivity : ComponentActivity() {
     private var openWebServerOnStart: Boolean = false
+    private var targetRoute by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
@@ -27,13 +32,16 @@ class MainActivity : ComponentActivity() {
         )
         super.onCreate(savedInstanceState)
         openWebServerOnStart = intent.getBooleanExtra(WebServerService.EXTRA_OPEN_WEB_SERVER, false)
+        targetRoute = intent.getStringExtra(EXTRA_DESTINATION)
+
         val app = application as FossquizApp
         setContent {
             FossquizTheme {
                 FossquizNav(
                     repository = app.repository,
                     updateChecker = app.updateChecker,
-                    startDestination = if (openWebServerOnStart) "webserver" else "home",
+                    startDestination = Routes.Home,
+                    openRoute = if (openWebServerOnStart) Routes.WebServer else targetRoute,
                 )
             }
         }
@@ -42,5 +50,13 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        val dest = intent.getStringExtra(EXTRA_DESTINATION)
+        if (!dest.isNullOrBlank()) {
+            targetRoute = dest
+        }
+    }
+
+    companion object {
+        const val EXTRA_DESTINATION = "extra_destination"
     }
 }

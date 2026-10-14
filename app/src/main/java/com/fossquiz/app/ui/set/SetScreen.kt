@@ -5,16 +5,22 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ShowChart
 import androidx.compose.material.icons.filled.ContentCopy
@@ -22,26 +28,30 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Quiz
+import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Style
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -50,12 +60,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.fossquiz.app.data.CardEntity
+import com.fossquiz.app.data.FlashcardProgressManager
 import com.fossquiz.app.data.StudyRepository
+import com.fossquiz.app.data.StudySessionEntity
 import com.fossquiz.app.data.StudySetEntity
 import com.fossquiz.app.data.VocabCard
 import com.fossquiz.app.data.VocabJson
@@ -75,6 +88,7 @@ import kotlinx.coroutines.launch
 data class SetDetails(
     val set: StudySetEntity?,
     val cards: List<CardEntity>,
+    val history: List<StudySessionEntity>,
     val loaded: Boolean,
 )
 
@@ -85,15 +99,10 @@ class SetViewModel(
     val details: StateFlow<SetDetails> = combine(
         repository.observeSet(setId),
         repository.observeCards(setId),
-    ) { set, cards ->
-        SetDetails(set = set, cards = cards, loaded = true)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SetDetails(null, emptyList(), false))
-
-    fun toggleStar(card: CardEntity) {
-        viewModelScope.launch {
-            repository.updateCard(card.copy(starred = !card.starred))
-        }
-    }
+        repository.observeHistory(setId),
+    ) { set, cards, history ->
+        SetDetails(set = set, cards = cards, history = history, loaded = true)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SetDetails(null, emptyList(), emptyList(), false))
 
     fun delete(onDeleted: () -> Unit, onError: () -> Unit) {
         viewModelScope.launch {
@@ -211,6 +220,7 @@ fun SetRoute(
             padding = padding,
             set = set,
             cards = cards,
+            history = details.history,
             playable = playable,
             onEdit = onEdit,
             onHistory = onHistory,
@@ -218,7 +228,6 @@ fun SetRoute(
             onLearn = onLearn,
             onMatch = onMatch,
             onTest = onTest,
-            onToggleStar = vm::toggleStar,
         )
     }
 
@@ -247,6 +256,7 @@ private fun SetBody(
     padding: PaddingValues,
     set: StudySetEntity,
     cards: List<CardEntity>,
+    history: List<StudySessionEntity>,
     playable: Int,
     onEdit: () -> Unit,
     onHistory: () -> Unit,
@@ -254,13 +264,19 @@ private fun SetBody(
     onLearn: () -> Unit,
     onMatch: () -> Unit,
     onTest: () -> Unit,
-    onToggleStar: (CardEntity) -> Unit,
 ) {
-    val starred = cards.count { it.starred }
+    val context = LocalContext.current
+    var resetTrigger by remember { mutableIntStateOf(0) }
+    val cardIds = remember(cards) { cards.map { it.id } }
+    val activeFlashcardProgress = remember(set.id, cardIds, resetTrigger) {
+        FlashcardProgressManager.loadProgress(context, set.id, cardIds)
+    }
+
     val canStudy = playable > 0
     val canMatch = playable > 1
     val labelA = set.languageAName.ifBlank { "Language A" }
     val labelB = set.languageBName.ifBlank { "Language B" }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
@@ -278,7 +294,6 @@ private fun SetBody(
             val meta = buildString {
                 append(if (cards.size == 1) "1 card" else "${cards.size} cards")
                 append(" \u00b7 $labelA \u2194 $labelB")
-                if (starred > 0) append(" \u00b7 $starred starred")
                 if (set.bestMatchMillis > 0) append(" \u00b7 Best match ${formatDuration(set.bestMatchMillis)}")
             }
             Text(
@@ -301,6 +316,142 @@ private fun SetBody(
                 }
             }
         }
+
+        // VIEW PROGRESS WITHOUT STARTING A SESSION
+        if (activeFlashcardProgress != null && (activeFlashcardProgress.index > 0 || activeFlashcardProgress.correctIds.isNotEmpty() || activeFlashcardProgress.incorrectIds.isNotEmpty())) {
+            val totalInDeck = activeFlashcardProgress.order.size
+            val currentPos = (activeFlashcardProgress.index + 1).coerceAtMost(totalInDeck)
+            val pct = if (totalInDeck > 0) (currentPos * 100) / totalInDeck else 0
+
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+                    ),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    "⚡ Flashcards In Progress",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                            Text(
+                                "Card $currentPos of $totalInDeck ($pct%)",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+
+                        LinearProgressIndicator(
+                            progress = { currentPos.toFloat() / totalInDeck.toFloat().coerceAtLeast(1f) },
+                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp),
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                                ) {
+                                    Text(
+                                        "✓ ${activeFlashcardProgress.correctIds.size} right",
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.secondary,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
+                                ) {
+                                    Text(
+                                        "✗ ${activeFlashcardProgress.incorrectIds.size} wrong",
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.error,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                            }
+
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                TextButton(
+                                    onClick = {
+                                        FlashcardProgressManager.clearProgress(context, set.id)
+                                        resetTrigger++
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                ) {
+                                    Icon(Icons.Filled.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Reset", style = MaterialTheme.typography.labelMedium)
+                                }
+                                Button(
+                                    onClick = onFlashcards,
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                ) {
+                                    Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Resume", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else if (history.isNotEmpty()) {
+            val latest = history.first()
+            item {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column {
+                            Text(
+                                "Last practice: ${latest.mode.replaceFirstChar { it.uppercase() }}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                "${latest.scorePercent}% score (${latest.correctCount}/${latest.totalCount} cards)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Text(
+                            "${history.size} ${if (history.size == 1) "session" else "sessions"}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+            }
+        }
+
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 ModeCard(
@@ -370,7 +521,7 @@ private fun SetBody(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         VocabRow(
@@ -379,17 +530,6 @@ private fun SetBody(
                             notes = card.notes,
                             modifier = Modifier.weight(1f),
                         )
-                        IconButton(onClick = { onToggleStar(card) }) {
-                            Icon(
-                                imageVector = if (card.starred) Icons.Filled.Star else Icons.Filled.StarBorder,
-                                contentDescription = if (card.starred) "Unstar card" else "Star card",
-                                tint = if (card.starred) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                            )
-                        }
                     }
                 }
             }
@@ -401,25 +541,27 @@ private fun jsonFor(set: StudySetEntity, cards: List<CardEntity>): String {
     return VocabJson.export(
         title = set.title,
         description = set.description,
+        cards = cards.map {
+            VocabCard(
+                languageA = it.languageA,
+                languageB = it.languageB,
+                notes = it.notes,
+            )
+        },
         languageAName = set.languageAName,
         languageBName = set.languageBName,
-        cards = cards.map { VocabCard(it.languageA, it.languageB, it.notes) },
     )
 }
 
 private fun copyJson(context: Context, set: StudySetEntity, cards: List<CardEntity>) {
-    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-    val json = jsonFor(set, cards)
-    clipboard.setPrimaryClip(ClipData.newPlainText("Fossquiz set", json))
+    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+    cm.setPrimaryClip(ClipData.newPlainText("Fossquiz vocabulary", jsonFor(set, cards)))
 }
 
 private fun shareJson(context: Context, set: StudySetEntity, cards: List<CardEntity>): Boolean {
-    val json = jsonFor(set, cards)
-    val sendIntent = Intent().apply {
-        action = Intent.ACTION_SEND
-        putExtra(Intent.EXTRA_TITLE, set.title)
-        putExtra(Intent.EXTRA_TEXT, json)
-        type = "text/plain"
+    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+        putExtra(Intent.EXTRA_TEXT, jsonFor(set, cards))
+        type = "application/json"
     }
     return try {
         context.startActivity(Intent.createChooser(sendIntent, "Share \u201c${set.title}\u201d"))

@@ -104,10 +104,7 @@
     btnFcNext: document.getElementById('btn-fc-next'),
     btnFcFlip: document.getElementById('btn-fc-flip'),
     btnFcReverse: document.getElementById('btn-fc-reverse'),
-    btnFcShuffle: document.getElementById('btn-fc-shuffle'),
-    btnFcStar: document.getElementById('btn-fc-star'),
-    fcStarIcon: document.getElementById('fc-star-icon'),
-    fcReverseLabel: document.getElementById('fc-reverse-label'),
+                fcReverseLabel: document.getElementById('fc-reverse-label'),
     btnFcWrong: document.getElementById('btn-fc-wrong'),
     btnFcRight: document.getElementById('btn-fc-right'),
     flashcardResults: document.getElementById('flashcard-results'),
@@ -508,9 +505,6 @@
     const pct = ((state.fcIndex + 1) / state.fcCards.length) * 100;
     el.fcProgressFill.style.width = `${pct}%`;
 
-    el.fcStarIcon.textContent = card.starred ? '★' : '☆';
-    el.btnFcStar.style.color = card.starred ? 'var(--primary)' : 'inherit';
-
     state.fcFlipped = false;
     el.flashcard.classList.remove('flipped');
   }
@@ -607,37 +601,19 @@
     }).catch(() => {});
   }
 
-  function toggleStarFlashcard() {
-    const card = state.fcCards[state.fcIndex];
-    if (!card) return;
-    card.starred = !card.starred;
-    updateFlashcardUI();
-    api(`/api/sets/${state.activeSet.id}/cards/${card.id}/star`, { method: 'POST' }).catch(() => {});
-  }
-
+  
   // --- 2. QUIZ / TEST MODE (with I was right override) ---
   function initQuiz() {
     el.quizSetup.style.display = 'block';
     el.quizActive.style.display = 'none';
     el.quizResults.style.display = 'none';
 
-    const starredCount = state.activeCards.filter(c => c.starred).length;
-    document.getElementById('quiz-scope-all-label').textContent = `All Cards (${state.activeCards.length})`;
-    document.getElementById('quiz-scope-starred-label').textContent = `Starred Cards Only (${starredCount})`;
-
-    if (starredCount === 0) {
-      document.getElementById('quiz-scope-starred-wrap').style.opacity = '0.5';
-      document.querySelector('input[name="quiz-scope"][value="all"]').checked = true;
-    } else {
-      document.getElementById('quiz-scope-starred-wrap').style.opacity = '1';
-    }
+    
   }
 
   function startQuiz(scope = 'all', type = 'mixed') {
     let pool = [...state.activeCards];
-    if (scope === 'starred') {
-      pool = pool.filter(c => c.starred);
-    }
+    
     if (pool.length === 0) {
       showToast('No cards available to quiz.');
       return;
@@ -1125,7 +1101,6 @@
     filtered.forEach(card => {
       const tr = document.createElement('tr');
       tr.innerHTML = `
-        <td class="star-cell"><button class="star-btn" data-id="${card.id}">${card.starred ? '★' : '☆'}</button></td>
         <td><strong>${escapeHtml(card.languageA)}</strong></td>
         <td>${escapeHtml(card.languageB)}</td>
         <td style="color:var(--text-muted); font-size:0.88rem;">${escapeHtml(card.notes || '—')}</td>
@@ -1134,12 +1109,7 @@
         </td>
       `;
 
-      tr.querySelector('.star-btn').addEventListener('click', async (e) => {
-        card.starred = !card.starred;
-        e.target.textContent = card.starred ? '★' : '☆';
-        api(`/api/sets/${state.activeSet.id}/cards/${card.id}/star`, { method: 'POST' }).catch(() => {});
-      });
-
+      
       tr.querySelector('.btn-del-card').addEventListener('click', () => {
         deleteCardInline(card.id);
       });
@@ -1751,7 +1721,6 @@
     el.btnFcFlip.addEventListener('click', flipFlashcard);
     el.btnFcPrev.addEventListener('click', prevFlashcard);
     el.btnFcNext.addEventListener('click', nextFlashcard);
-    el.btnFcStar.addEventListener('click', toggleStarFlashcard);
     el.btnFcWrong.addEventListener('click', () => gradeFlashcard(false));
     el.btnFcRight.addEventListener('click', () => gradeFlashcard(true));
     el.btnFcRetryAll.addEventListener('click', initFlashcards);
@@ -1775,18 +1744,11 @@
       el.fcReverseLabel.textContent = state.fcReversed ? 'B → A' : 'A → B';
       updateFlashcardUI();
     });
-    el.btnFcShuffle.addEventListener('click', () => {
-      state.fcCards.sort(() => Math.random() - 0.5);
-      state.fcIndex = 0;
-      updateFlashcardUI();
-      showToast('Cards shuffled!');
-    });
-
+    
     // Quiz Buttons
     el.btnStartQuiz.addEventListener('click', () => {
       const type = document.querySelector('input[name="quiz-type"]:checked').value;
-      const scope = document.querySelector('input[name="quiz-scope"]:checked').value;
-      startQuiz(scope, type);
+      startQuiz('all', type);
     });
     el.btnQuizCheckWritten.addEventListener('click', checkQuizWritten);
     el.quizWrittenInput.addEventListener('keydown', (e) => {
@@ -1884,10 +1846,7 @@
           prevFlashcard();
         } else if (e.key === 'ArrowRight') {
           nextFlashcard();
-        } else if (e.key.toLowerCase() === 's') {
-          toggleStarFlashcard();
-        } else if (e.key.toLowerCase() === 'r') {
-          el.btnFcShuffle.click();
+        
         } else if (e.key.toLowerCase() === 'f') {
           el.btnFcReverse.click();
         }

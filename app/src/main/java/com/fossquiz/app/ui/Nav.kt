@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -26,7 +27,7 @@ import com.fossquiz.app.ui.study.MatchRoute
 import com.fossquiz.app.ui.study.TestRoute
 import com.fossquiz.app.update.UpdateChecker
 
-private object Routes {
+object Routes {
     const val Home = "home"
     const val Import = "import"
     const val WebServer = "webserver"
@@ -53,8 +54,18 @@ fun FossquizNav(
     repository: StudyRepository,
     updateChecker: UpdateChecker,
     startDestination: String = Routes.Home,
+    openRoute: String? = null,
 ) {
     val nav = rememberNavController()
+
+    LaunchedEffect(openRoute) {
+        if (!openRoute.isNullOrBlank() && openRoute != Routes.Home) {
+            nav.navigate(openRoute) {
+                launchSingleTop = true
+            }
+        }
+    }
+
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Box(modifier = Modifier.widthIn(max = 760.dp).fillMaxSize()) {
             NavHost(navController = nav, startDestination = startDestination) {

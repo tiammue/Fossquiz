@@ -3,85 +3,89 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Fossquiz — Study & Upload</title>
+  <title>Fossquiz — Free Open-Source Study</title>
   <link rel="stylesheet" href="style.css">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 108 108'%3E%3Crect width='108' height='108' rx='24' fill='%23C24E26'/%3E%3Cpath fill='%231F6B4A' d='M40,34h42v46h-42z'/%3E%3Cpath fill='%23FFFBF5' d='M26,26h42v46h-42z'/%3E%3Cpath fill='%23C24E26' d='M34,38h24v6h-16v7h14v6h-14v12h-8z'/%3E%3C/svg%3E">
 </head>
-<body class="theme-light">
+<body>
+  <!-- Header / Nav -->
   <header class="app-header">
     <div class="header-inner">
-      <div class="brand" id="brand-home" title="Go to Sets">
-        <svg class="brand-icon" viewBox="0 0 24 24" fill="currentColor">
-          <path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-5 14H7v-2h7v2zm3-4H7v-2h10v2zm0-4H7V7h10v2z"/>
+      <div class="logo-group">
+        <svg class="app-logo" viewBox="0 0 108 108" width="32" height="32">
+          <path fill="#1F6B4A" d="M40,34h42v46h-42z" />
+          <path fill="#FFFBF5" d="M26,26h42v46h-42z" />
+          <path fill="#C24E26" d="M34,38h24v6h-16v7h14v6h-14v12h-8z" />
         </svg>
-        <div class="brand-text">
-          <span class="brand-name">Fossquiz</span>
-          <span class="brand-badge" id="server-status-badge">● Phone Connected</span>
-        </div>
+        <span class="app-title">Fossquiz</span>
+        <span class="server-badge" id="server-status-badge">● Connected to Phone</span>
       </div>
 
-      <nav class="nav-links">
-        <button class="nav-btn active" data-view="library" id="nav-btn-library">
+      <nav class="app-nav">
+        <button class="nav-btn active" data-view="library" id="nav-library-btn">
           <svg viewBox="0 0 24 24" fill="currentColor"><path d="M4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6zm16-4H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm0 14H8V4h12v12z"/></svg>
-          Study Sets
+          Sets
         </button>
-        <button class="nav-btn" data-view="history" id="nav-btn-history">
+        <button class="nav-btn" data-view="history" id="nav-history-btn">
           <svg viewBox="0 0 24 24" fill="currentColor"><path d="M16 6l2.29 2.29-4.88 4.88-4-4L2 16.59 3.41 18l6-6 4 4 6.3-6.29L22 12V6z"/></svg>
           History & Stats
         </button>
-        <button class="nav-btn" data-view="import" id="nav-btn-import">
-          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M9 16h6v-6h4l-7-7-7 7h4zm-4 2h14v2H5z"/></svg>
+        <button class="nav-btn" data-view="import" id="nav-import-btn">
+          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM14 13v4h-4v-4H7l5-5 5 5h-3z"/></svg>
           Import & Upload
         </button>
-        <button class="nav-btn" data-view="prompt" id="nav-btn-prompt">
-          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg>
-          LLM Prompt
+        <button class="nav-btn" data-view="prompt" id="nav-prompt-btn">
+          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M19 2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h4l3 3 3-3h4c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-5.12 10.88L12 15l-1.88-2.12L8 11l2.12-1.88L12 7l1.88 2.12L16 11l-2.12 1.88z"/></svg>
+          AI Prompt
         </button>
       </nav>
 
       <div class="header-actions">
-        <button id="theme-toggle-btn" class="icon-btn" title="Toggle dark/light theme">
-          <svg class="sun-icon" viewBox="0 0 24 24" fill="currentColor"><path d="M12 7c-2.76 0-5 2.24-5 5s2.24 5 5 5 5-2.24 5-5-2.24-5-5-5zM2 13h2c.55 0 1-.45 1-1s-.45-1-1-1H2c-.55 0-1 .45-1 1s.45 1 1 1zm18 0h2c.55 0 1-.45 1-1s-.45-1-1-1h-2c-.55 0-1 .45-1 1s.45 1 1 1zM11 2v2c0 .55.45 1 1 1s1-.45 1-1V2c0-.55-.45-1-1-1s-1 .45-1 1zm0 18v2c0 .55.45 1 1 1s1-.45 1-1v-2c0-.55-.45-1-1-1s-1 .45-1 1zM5.99 4.58a.996.996 0 00-1.41 0 .996.996 0 000 1.41l1.06 1.06c.39.39 1.03.39 1.41 0s.39-1.03 0-1.41L5.99 4.58zm12.37 12.37a.996.996 0 00-1.41 0 .996.996 0 000 1.41l1.06 1.06c.39.39 1.03.39 1.41 0s.39-1.03 0-1.41l-1.06-1.06zm1.06-10.96a.996.996 0 000-1.41.996.996 0 00-1.41 0l-1.06 1.06c-.39.39-.39 1.03 0 1.41s1.03.39 1.41 0l1.06-1.06zM7.05 18.36a.996.996 0 000-1.41.996.996 0 00-1.41 0l-1.06 1.06c-.39.39-.39 1.03 0 1.41s1.03.39 1.41 0l1.06-1.06z"/></svg>
+        <button id="theme-toggle" class="btn btn-icon btn-ghost" title="Toggle dark/light mode">
+          <span class="theme-icon">🌓</span>
         </button>
       </div>
     </div>
   </header>
 
-  <main class="main-content">
-    <!-- VIEW: LIBRARY -->
+  <!-- Main Container -->
+  <main class="app-main">
+    
+    <!-- VIEW: LIBRARY (SETS) -->
     <section id="view-library" class="view-panel active">
       <div class="view-header">
         <div>
           <h1 class="view-title">Study Sets</h1>
-          <p class="view-subtitle">Sets stored directly in your phone's database.</p>
+          <p class="view-subtitle">Vocabulary sets stored on your device. Click any set to practice on your computer.</p>
         </div>
-        <div class="view-header-actions">
+        <div class="view-actions">
           <button class="btn btn-primary" id="btn-create-set">
             <svg viewBox="0 0 24 24" fill="currentColor"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>
-            Create Set
-          </button>
-          <button class="btn btn-secondary" id="btn-go-import">
-            <svg viewBox="0 0 24 24" fill="currentColor"><path d="M9 16h6v-6h4l-7-7-7 7h4zm-4 2h14v2H5z"/></svg>
-            Import JSON
+            New Set
           </button>
         </div>
       </div>
 
-      <div class="search-bar-wrap">
-        <svg class="search-icon" viewBox="0 0 24 24" fill="currentColor"><path d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0016 9.5 6.5 6.5 0 109.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>
-        <input type="text" id="library-search" placeholder="Search study sets, words, or translations..." autocomplete="off">
-        <button id="search-clear" class="search-clear-btn" style="display:none;">&times;</button>
+      <div class="search-bar-row">
+        <div class="search-input-wrap">
+          <svg class="search-icon" viewBox="0 0 24 24" fill="currentColor"><path d="M15.5 14h-.79l-.28-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3S3 5.91 3 9.5 5.91 16 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>
+          <input type="text" id="sets-search" placeholder="Search by title, description, or language..." autocomplete="off">
+        </div>
+        <span class="sets-count" id="sets-count-badge">0 sets</span>
       </div>
 
-      <div id="sets-container" class="sets-grid">
+      <!-- Sets Grid -->
+      <div class="sets-grid" id="sets-grid">
         <!-- Rendered dynamically -->
       </div>
-      <div id="sets-empty" class="empty-state" style="display: none;">
-        <svg class="empty-icon" viewBox="0 0 24 24" fill="currentColor"><path d="M4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6zm16-4H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm0 14H8V4h12v12z"/></svg>
-        <h3>No study sets yet</h3>
-        <p>Import vocabulary from a JSON file, copy the LLM prompt for your photos/PDFs, or create a new set.</p>
+
+      <div class="empty-state" id="sets-empty-state" style="display: none;">
+        <svg viewBox="0 0 24 24" fill="currentColor" width="48" height="48"><path d="M4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6zm16-4H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm0 14H8V4h12v12z"/></svg>
+        <h3>No vocabulary sets found</h3>
+        <p>Create a set or import a JSON vocabulary file to get started.</p>
         <div class="empty-actions">
-          <button class="btn btn-primary" id="btn-empty-import">Import JSON</button>
-          <button class="btn btn-secondary" id="btn-empty-create">Create Set</button>
+          <button class="btn btn-primary" id="btn-empty-create">Create Set</button>
+          <button class="btn btn-secondary" id="btn-empty-import">Import JSON</button>
         </div>
       </div>
     </section>
@@ -90,41 +94,24 @@
     <section id="view-history" class="view-panel">
       <div class="view-header">
         <div>
-          <h1 class="view-title">Study History & Stats</h1>
-          <p class="view-subtitle">Track your accuracy, performance trends, and study progress over time.</p>
+          <h1 class="view-title">Study History & Analytics</h1>
+          <p class="view-subtitle">Review performance trends, accuracy breakdowns, and streaks across all sessions.</p>
         </div>
-        <div class="view-header-actions">
-          <button class="btn btn-ghost" id="btn-clear-history" style="color:var(--error);">
-            Clear History
+        <div class="view-actions">
+          <button class="btn btn-secondary" id="btn-history-refresh">
+            <svg viewBox="0 0 24 24" fill="currentColor" width="18" height="18"><path d="M17.65 6.35C16.2 4.9 14.21 4 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08c-.82 2.33-3.04 4-5.65 4-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>
+            Refresh
           </button>
+          <button class="btn btn-ghost" id="btn-history-clear" style="color: var(--error);">Clear All</button>
         </div>
       </div>
 
-      <!-- Filters -->
-      <div class="history-filters-bar">
-        <div class="form-group" style="margin-bottom:0;">
-          <label for="history-filter-set">Filter by Set:</label>
-          <select id="history-filter-set" class="input-sm" style="padding: 8px 12px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--bg-surface); color: var(--text-main);">
-            <option value="">All Sets</option>
-          </select>
-        </div>
-        <div class="form-group" style="margin-bottom:0;">
-          <label for="history-filter-mode">Study Mode:</label>
-          <select id="history-filter-mode" class="input-sm" style="padding: 8px 12px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--bg-surface); color: var(--text-main);">
-            <option value="">All Modes</option>
-            <option value="flashcards">Flashcards</option>
-            <option value="quiz">Quiz / Test</option>
-            <option value="learn">Learn</option>
-          </select>
-        </div>
-      </div>
-
-      <!-- KPI Metric Cards -->
+      <!-- KPI Summary Cards -->
       <div class="history-metrics-grid">
         <div class="metric-card">
-          <span class="metric-label">Overall Accuracy</span>
-          <span class="metric-value" id="history-accuracy-val">0%</span>
-          <span class="metric-sub" id="history-accuracy-sub">0 right of 0 cards</span>
+          <span class="metric-label">Average Score</span>
+          <span class="metric-value" id="history-avg-score-val">0%</span>
+          <span class="metric-sub" id="history-avg-score-sub">Based on test & flashcards</span>
         </div>
         <div class="metric-card">
           <span class="metric-label">Total Sessions</span>
@@ -179,22 +166,25 @@
       <div class="study-topbar">
         <button class="btn btn-ghost" id="study-back-btn">
           <svg viewBox="0 0 24 24" fill="currentColor"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/></svg>
-          Back to Sets
+          All Sets
         </button>
-        <div class="study-title-block">
-          <h2 id="study-set-title">Set Title</h2>
-          <span id="study-set-meta" class="study-meta">Spanish ↔ English · 20 cards</span>
+        <div class="study-set-header">
+          <h2 id="study-set-title">Spanish Vocabulary</h2>
+          <span id="study-set-meta" class="study-set-meta">Spanish ↔ English · 20 cards</span>
+        </div>
+        <div class="study-header-actions">
+          <button class="btn btn-secondary btn-sm" id="btn-study-edit">Edit Set</button>
         </div>
       </div>
 
-      <!-- Study Mode Tabs -->
+      <!-- Mode Selector Tabs -->
       <div class="study-mode-tabs">
         <button class="mode-tab active" data-mode="flashcards">
           <svg viewBox="0 0 24 24" fill="currentColor"><path d="M4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6zm16-4H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm0 14H8V4h12v12z"/></svg>
           Flashcards
         </button>
         <button class="mode-tab" data-mode="quiz">
-          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-5 14H7v-2h7v2zm3-4H7v-2h10v2zm0-4H7V7h10v2z"/></svg>
+          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 16h-2v-2h2v2zm1.07-7.75l-.9.92C12.45 11.9 12 12.5 12 14h-2v-.5c0-1.1.45-2.1 1.17-2.83l1.24-1.26c.37-.36.59-.86.59-1.41 0-1.1-.9-2-2-2s-2 .9-2 2H7c0-2.76 2.24-5 5-5s5 2.24 5 5c0 1.04-.42 1.99-1.07 2.75z"/></svg>
           Quiz / Test
         </button>
         <button class="mode-tab" data-mode="match">
@@ -221,12 +211,6 @@
           <div class="flashcard-toggles">
             <button id="btn-fc-reverse" class="btn btn-sm btn-ghost" title="Swap front and back language">
               🔄 <span id="fc-reverse-label">A → B</span>
-            </button>
-            <button id="btn-fc-shuffle" class="btn btn-sm btn-ghost" title="Shuffle cards (R)">
-              🔀 Shuffle
-            </button>
-            <button id="btn-fc-star" class="btn btn-sm btn-ghost" title="Star this card (S)">
-              <span id="fc-star-icon">☆</span> Star
             </button>
           </div>
         </div>
@@ -284,8 +268,6 @@
           <span><kbd>1</kbd> Wrong</span>
           <span><kbd>2</kbd> Right</span>
           <span><kbd>←</kbd> <kbd>→</kbd> Navigate</span>
-          <span><kbd>S</kbd> Star</span>
-          <span><kbd>R</kbd> Shuffle</span>
         </div>
 
         <!-- Flashcard Finished Results Overlay -->
@@ -330,20 +312,6 @@
             </div>
           </div>
 
-          <div class="form-group">
-            <label>Cards to Quiz:</label>
-            <div class="radio-row">
-              <label class="radio-label">
-                <input type="radio" name="quiz-scope" value="all" checked>
-                <span id="quiz-scope-all-label">All Cards (20)</span>
-              </label>
-              <label class="radio-label" id="quiz-scope-starred-wrap">
-                <input type="radio" name="quiz-scope" value="starred">
-                <span id="quiz-scope-starred-label">Starred Cards Only (0)</span>
-              </label>
-            </div>
-          </div>
-
           <button class="btn btn-primary btn-lg" id="btn-start-quiz">Start Quiz</button>
         </div>
 
@@ -358,45 +326,45 @@
           </div>
 
           <div class="quiz-card">
-            <span class="quiz-prompt-type" id="quiz-prompt-label">Type the Spanish:</span>
-            <div class="quiz-prompt-text" id="quiz-prompt-text">Hello</div>
+            <span class="quiz-prompt-type" id="quiz-prompt-label">Multiple Choice Question:</span>
+            <div class="quiz-prompt-text" id="quiz-prompt-text">¿Cómo estás?</div>
             
-            <!-- Multiple Choice Container -->
-            <div id="quiz-options-container" class="quiz-options-grid" style="display: none;">
-              <!-- Option buttons 1-4 -->
-            </div>
+            <!-- Choice Options -->
+            <div id="quiz-options-container" class="quiz-options-grid"></div>
 
-            <!-- Written Input Container -->
+            <!-- Written Input Form -->
             <div id="quiz-written-container" class="quiz-written-form" style="display: none;">
-              <input type="text" id="quiz-written-input" placeholder="Type your answer here..." autocomplete="off">
-              <button class="btn btn-primary" id="btn-quiz-check-written">Submit Answer</button>
+              <input type="text" id="quiz-written-input" placeholder="Type translation here..." autocomplete="off">
+              <button class="btn btn-primary" id="btn-quiz-submit-written">Check</button>
             </div>
 
-            <!-- Feedback Banner -->
-            <div id="quiz-feedback" class="quiz-feedback-box" style="display: none;">
-              <div class="feedback-status" id="quiz-feedback-title">Correct!</div>
-              <div class="feedback-detail" id="quiz-feedback-detail"></div>
-              <div class="feedback-notes" id="quiz-feedback-notes" style="display:none;"></div>
-              <button class="btn btn-primary" id="btn-quiz-next">Next Question (Enter)</button>
+            <!-- Feedback -->
+            <div id="quiz-feedback-box" class="quiz-feedback" style="display: none;">
+              <span id="quiz-feedback-icon">✓</span>
+              <span id="quiz-feedback-text">Correct!</span>
             </div>
+          </div>
+
+          <div class="quiz-controls">
+            <button class="btn btn-primary" id="btn-quiz-next" style="display: none;">
+              Next Question
+              <svg viewBox="0 0 24 24" fill="currentColor"><path d="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/></svg>
+            </button>
           </div>
         </div>
 
-        <!-- Quiz Completed Summary -->
+        <!-- Quiz Finished / Results -->
         <div id="quiz-results" class="quiz-box" style="display: none;">
           <div class="quiz-score-banner">
             <div class="score-circle">
-              <span id="quiz-score-pct">100%</span>
+              <span id="quiz-score-pct">85%</span>
             </div>
-            <h2 id="quiz-score-msg">Outstanding!</h2>
-            <p id="quiz-score-summary">You answered 10 out of 10 questions correctly.</p>
+            <h2 id="quiz-score-msg">Great Job!</h2>
+            <p id="quiz-score-summary">You answered 17 out of 20 questions correctly.</p>
           </div>
-
           <div class="quiz-results-actions">
-            <button class="btn btn-primary" id="btn-quiz-retry-missed" style="display: none;">Quiz Missed Cards</button>
-            <button class="btn btn-secondary" id="btn-quiz-retry-all">Retake Quiz</button>
+            <button class="btn btn-primary" id="btn-quiz-restart">Take Another Quiz</button>
           </div>
-
           <div class="quiz-breakdown">
             <h3>Question Review (Click "I was right" to override any score)</h3>
             <div id="quiz-breakdown-list" class="quiz-breakdown-table">
@@ -449,12 +417,14 @@
             
             <div id="learn-options-container" class="quiz-options-grid"></div>
 
-            <div id="learn-feedback" class="quiz-feedback-box" style="display:none;">
-              <div class="feedback-status" id="learn-feedback-title">Correct!</div>
-              <div class="feedback-detail" id="learn-feedback-detail"></div>
-              <div class="feedback-notes" id="learn-feedback-notes" style="display:none;"></div>
-              <button class="btn btn-primary" id="btn-learn-next">Next (Enter)</button>
+            <div id="learn-feedback-box" class="quiz-feedback" style="display: none;">
+              <span id="learn-feedback-icon">✓</span>
+              <span id="learn-feedback-text">Correct!</span>
             </div>
+          </div>
+
+          <div class="quiz-controls">
+            <button class="btn btn-primary" id="btn-learn-next" style="display:none;">Next Card</button>
           </div>
 
           <div id="learn-complete" class="quiz-box" style="display:none;">
@@ -478,7 +448,6 @@
           <table class="vocab-table">
             <thead>
               <tr>
-                <th width="40">★</th>
                 <th id="th-lang-a">Language A</th>
                 <th id="th-lang-b">Language B</th>
                 <th>Notes</th>
@@ -518,132 +487,154 @@
           <div class="form-group" style="margin-top: 18px;">
             <label for="import-json-paste">Or Paste Vocabulary JSON:</label>
             <textarea id="import-json-paste" rows="8" placeholder='{
-  "title": "Spanish Basics",
+  "title": "Spanish Travel Vocab",
   "languageAName": "Spanish",
   "languageBName": "English",
   "cards": [
-    { "languageA": "hola", "languageB": "hello", "notes": "greeting" },
-    { "languageA": "gracias", "languageB": "thank you" }
+    { "languageA": "la estación", "languageB": "station", "notes": "feminine" }
   ]
 }'></textarea>
           </div>
 
-          <div class="form-row">
-            <div class="form-group" style="flex: 1;">
-              <label for="import-fallback-title">Fallback Set Title (if not in JSON):</label>
-              <input type="text" id="import-fallback-title" placeholder="e.g. Chapter 4 Vocabulary">
-            </div>
-            <div class="form-actions-inline" style="align-self: flex-end; margin-bottom: 2px;">
-              <button class="btn btn-secondary" id="btn-import-preview">Preview Import</button>
-            </div>
+          <div class="import-actions">
+            <button class="btn btn-secondary" id="btn-import-preview">Preview Import</button>
           </div>
 
-          <!-- Preview Container -->
-          <div id="import-preview-box" class="preview-box" style="display: none;">
+          <!-- Preview Area -->
+          <div id="import-preview-box" class="import-preview" style="display: none;">
             <div class="preview-header">
-              <h3>Ready to Import</h3>
-              <span id="preview-summary-badge" class="badge">1 Set · 15 Cards</span>
+              <h3>Import Preview</h3>
+              <span class="preview-badge" id="preview-summary-badge">1 set · 15 cards</span>
             </div>
-            <div id="preview-sets-list" class="preview-sets-list"></div>
-            <div class="preview-actions">
-              <button class="btn btn-primary btn-lg" id="btn-import-commit">Save & Import to Phone</button>
+            <div id="preview-sets-list" class="preview-list"></div>
+            <div class="preview-commit-row">
+              <button class="btn btn-primary btn-lg" id="btn-import-commit">Save to Fossquiz</button>
             </div>
           </div>
 
-          <!-- Import Success Banner -->
+          <!-- Success Notification -->
           <div id="import-success-banner" class="success-banner" style="display: none;">
-            <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/></svg>
-            <div class="success-text">
-              <h4 id="import-success-title">Successfully imported!</h4>
-              <p id="import-success-desc">Vocabulary sets are saved on your phone and ready to study.</p>
+            <svg viewBox="0 0 24 24" fill="currentColor" width="24" height="24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/></svg>
+            <div>
+              <strong id="import-success-title">Import Completed!</strong>
+              <p id="import-success-desc">Vocabulary sets are now saved in your library.</p>
             </div>
-            <button class="btn btn-primary" id="btn-success-open-set">Study Now</button>
+            <button class="btn btn-sm btn-secondary" id="btn-success-open-set">View Set</button>
           </div>
         </div>
 
-        <!-- Sidebar Guide -->
-        <aside class="import-sidebar">
-          <div class="sidebar-card">
-            <h4>Extract from Photos or PDFs</h4>
-            <p>Use any AI assistant (ChatGPT, Claude, Gemini) to extract vocabulary from textbook pages or lecture slides.</p>
-            <button class="btn btn-secondary btn-full" id="btn-copy-prompt-quick">
-              <svg viewBox="0 0 24 24" fill="currentColor"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg>
-              Copy LLM Prompt
-            </button>
-            <ol class="sidebar-steps">
-              <li>Copy the prompt above.</li>
-              <li>Attach your photo or PDF in any AI chat.</li>
-              <li>Paste the AI's JSON output here or drop the saved file.</li>
-            </ol>
+        <div class="import-sidebar">
+          <div class="help-card">
+            <h4>💡 Quick Tip</h4>
+            <p>You can drag any `.json` file from your desktop into this browser window. Fossquiz automatically detects common flashcard formats including Anki exports and Quizlet JSON.</p>
           </div>
-        </aside>
+          <div class="help-card">
+            <h4>🤖 AI Prompt Generation</h4>
+            <p>Need flashcards for a new topic or language? Use our pre-built prompt generator to have ChatGPT, Claude, or Gemini format vocab for instant import.</p>
+            <button class="btn btn-sm btn-secondary" id="btn-copy-prompt-quick">Open AI Prompt</button>
+          </div>
+        </div>
       </div>
     </section>
 
-    <!-- VIEW: LLM PROMPT -->
+    <!-- VIEW: AI PROMPT HELPER -->
     <section id="view-prompt" class="view-panel">
       <div class="view-header">
         <div>
-          <h1 class="view-title">LLM Extraction Prompt</h1>
-          <p class="view-subtitle">Copy this prompt and give it to ChatGPT, Claude, or Gemini alongside photos or PDFs.</p>
+          <h1 class="view-title">AI Vocabulary Prompt</h1>
+          <p class="view-subtitle">Copy this system prompt and send it to any AI model (ChatGPT, Claude, Gemini) to generate vocabulary formatted perfectly for Fossquiz.</p>
         </div>
-        <button class="btn btn-primary" id="btn-copy-prompt-main">
-          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg>
-          Copy Prompt
-        </button>
+        <div class="view-actions">
+          <button class="btn btn-primary" id="btn-copy-prompt-main">
+            <svg viewBox="0 0 24 24" fill="currentColor"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg>
+            Copy Prompt to Clipboard
+          </button>
+        </div>
       </div>
 
-      <div class="code-card">
-        <pre><code id="llm-prompt-code">Loading prompt...</code></pre>
+      <div class="prompt-container">
+        <pre class="prompt-code" id="llm-prompt-code">Create a vocabulary list for [TOPIC OR LANGUAGE LEVEL, e.g. B1 German Work & Office].
+Format the output as a valid JSON array matching the Fossquiz schema below.
+Output ONLY the raw JSON block without markdown formatting or introductory text.
+
+[
+  {
+    "title": "German Office & Work",
+    "description": "Essential B1 business vocabulary",
+    "languageAName": "German",
+    "languageBName": "English",
+    "cards": [
+      {
+        "languageA": "die Besprechung",
+        "languageB": "meeting",
+        "notes": "noun, feminine (die Besprechungen)"
+      },
+      {
+        "languageA": "der Ansprechpartner",
+        "languageB": "contact person",
+        "notes": "noun, masculine"
+      },
+      {
+        "languageA": "überstunden machen",
+        "languageB": "to work overtime",
+        "notes": "verb phrase"
+      }
+    ]
+  }
+]</pre>
       </div>
     </section>
   </main>
 
-  <!-- MODAL: EDIT / CREATE SET -->
-  <div id="modal-set" class="modal-overlay" style="display: none;">
-    <div class="modal-dialog">
+  <!-- MODAL: CREATE / EDIT SET -->
+  <div class="modal-backdrop" id="modal-set" style="display: none;">
+    <div class="modal-box modal-lg">
       <div class="modal-header">
-        <h3 id="modal-set-title">Create Study Set</h3>
-        <button class="modal-close-btn" id="btn-modal-set-close">&times;</button>
+        <h2 id="modal-set-title">Create Vocabulary Set</h2>
+        <button class="btn-close" id="btn-modal-set-close">&times;</button>
       </div>
       <div class="modal-body">
         <div class="form-row">
-          <div class="form-group" style="flex: 2;">
-            <label>Set Title *</label>
-            <input type="text" id="modal-set-input-title" placeholder="e.g. Spanish Common Verbs">
+          <div class="form-group flex-2">
+            <label for="modal-set-input-title">Set Title *</label>
+            <input type="text" id="modal-set-input-title" placeholder="e.g. French Food & Dining">
           </div>
-          <div class="form-group" style="flex: 1;">
-            <label>Language A</label>
-            <input type="text" id="modal-set-input-lang-a" placeholder="Spanish">
+          <div class="form-group flex-3">
+            <label for="modal-set-input-desc">Description</label>
+            <input type="text" id="modal-set-input-desc" placeholder="Optional notes about this set">
           </div>
-          <div class="form-group" style="flex: 1;">
-            <label>Language B</label>
-            <input type="text" id="modal-set-input-lang-b" placeholder="English">
-          </div>
-        </div>
-        <div class="form-group">
-          <label>Description</label>
-          <input type="text" id="modal-set-input-desc" placeholder="Optional description or topic">
         </div>
 
-        <div class="modal-cards-header">
-          <h4>Cards (<span id="modal-cards-count">0</span>)</h4>
-          <button class="btn btn-sm btn-secondary" id="btn-modal-add-row">+ Add Card</button>
+        <div class="form-row">
+          <div class="form-group">
+            <label for="modal-set-input-lang-a">Language A Name (Front)</label>
+            <input type="text" id="modal-set-input-lang-a" value="Language A">
+          </div>
+          <div class="form-group">
+            <label for="modal-set-input-lang-b">Language B Name (Back)</label>
+            <input type="text" id="modal-set-input-lang-b" value="Language B">
+          </div>
         </div>
-        <div class="modal-cards-list" id="modal-cards-list">
-          <!-- Dynamic card rows -->
+
+        <div class="modal-cards-section">
+          <div class="modal-cards-header">
+            <h3>Vocabulary Cards (<span id="modal-cards-count">0</span>)</h3>
+            <button class="btn btn-sm btn-secondary" id="btn-modal-add-row">+ Add Card</button>
+          </div>
+
+          <div class="modal-cards-list" id="modal-cards-list">
+            <!-- Dynamic card rows -->
+          </div>
         </div>
       </div>
       <div class="modal-footer">
         <button class="btn btn-secondary" id="btn-modal-set-cancel">Cancel</button>
-        <button class="btn btn-primary" id="btn-modal-set-save">Save Set to Phone</button>
+        <button class="btn btn-primary" id="btn-modal-set-save">Save Set</button>
       </div>
     </div>
   </div>
 
-  <!-- TOAST NOTIFICATION CONTAINER -->
   <div id="toast-container" class="toast-container"></div>
-
   <script src="app.js"></script>
 </body>
 </html>
