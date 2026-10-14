@@ -188,7 +188,7 @@ private fun FlashDeck(
     var isReversed by remember(setId, initialIds) { mutableStateOf(saved?.isReversed ?: false) }
     var isFinished by remember(setId, initialIds) { mutableStateOf(false) }
 
-    // Swipe gesture offset state (2D: X and Y)
+    // Swipe gesture offset state (2D: X and Y in untransformed screen space)
     var dragOffsetX by remember { mutableFloatStateOf(0f) }
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
     val animatedOffsetX = remember { Animatable(0f) }
@@ -324,7 +324,7 @@ private fun FlashDeck(
     val frontLang = if (!isReversed) languageAName.ifBlank { "Language A" } else languageBName.ifBlank { "Language B" }
     val backLang = if (!isReversed) languageBName.ifBlank { "Language B" } else languageAName.ifBlank { "Language A" }
 
-    // Live swipe displacement
+    // Live swipe displacement in screen coordinates
     val totalDragX = dragOffsetX + animatedOffsetX.value
     val totalDragY = dragOffsetY + animatedOffsetY.value
     val absDragX = kotlin.math.abs(totalDragX)
@@ -480,6 +480,7 @@ private fun FlashDeck(
                 .weight(1f),
             contentAlignment = Alignment.Center,
         ) {
+            // Static background card
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -489,21 +490,11 @@ private fun FlashDeck(
                 color = MaterialTheme.colorScheme.surfaceVariant,
             ) {}
 
-            Surface(
+            // Gesture Container Box: 100% UNTRANSFORMED SCREEN COORDINATES
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(300.dp)
-                    .offset {
-                        IntOffset(
-                            x = totalDragX.roundToInt(),
-                            y = totalDragY.roundToInt(),
-                        )
-                    }
-                    .graphicsLayer {
-                        rotationY = rotation
-                        rotationZ = (totalDragX / 30f).coerceIn(-15f, 15f)
-                        cameraDistance = 12f * density
-                    }
                     .pointerInput(safeIndex, order.size, card?.id) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
@@ -602,19 +593,34 @@ private fun FlashDeck(
                             }
                         }
                     },
-                shape = MaterialTheme.shapes.large,
-                color = if (rotation <= 90f) MaterialTheme.colorScheme.surface else Color(0xFF1A3330),
-                border = BorderStroke(
-                    width = if (isSwipePass || isSwipeFail) 2.dp else 1.dp,
-                    color = when {
-                        isSwipePass -> Color(0xFF4CAF50).copy(alpha = 0.85f)
-                        isSwipeFail -> MaterialTheme.colorScheme.error.copy(alpha = 0.85f)
-                        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
-                    },
-                ),
             ) {
-                val showFront = rotation <= 90f
-                Box(modifier = Modifier.fillMaxSize()) {
+                // Interactive Card Surface (Offset & 3D Flip)
+                Surface(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .offset {
+                            IntOffset(
+                                x = totalDragX.roundToInt(),
+                                y = totalDragY.roundToInt(),
+                            )
+                        }
+                        .graphicsLayer {
+                            rotationY = rotation
+                            rotationZ = (totalDragX / 30f).coerceIn(-15f, 15f)
+                            cameraDistance = 12f * density
+                        },
+                    shape = MaterialTheme.shapes.large,
+                    color = if (rotation <= 90f) MaterialTheme.colorScheme.surface else Color(0xFF1A3330),
+                    border = BorderStroke(
+                        width = if (isSwipePass || isSwipeFail) 2.dp else 1.dp,
+                        color = when {
+                            isSwipePass -> Color(0xFF4CAF50).copy(alpha = 0.85f)
+                            isSwipeFail -> MaterialTheme.colorScheme.error.copy(alpha = 0.85f)
+                            else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                        },
+                    ),
+                ) {
+                    val showFront = rotation <= 90f
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
@@ -665,43 +671,55 @@ private fun FlashDeck(
                             },
                         )
                     }
+                }
 
-                    // Visual feedback badges during swipe
-                    if (isSwipePass) {
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = Color(0xFF2E7D32).copy(alpha = 0.92f),
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(14.dp)
-                                .graphicsLayer { if (!showFront) rotationY = 180f },
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(Icons.Filled.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("GOT IT", color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                // Dynamic swipe feedback badges (Outside graphicsLayer: never horizontally mirrored)
+                if (isSwipePass) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = Color(0xFF2E7D32).copy(alpha = 0.95f),
+                        shadowElevation = 4.dp,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .offset {
+                                IntOffset(
+                                    x = totalDragX.roundToInt(),
+                                    y = totalDragY.roundToInt(),
+                                )
                             }
+                            .padding(14.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Filled.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("GOT IT", color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                         }
-                    } else if (isSwipeFail) {
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.error.copy(alpha = 0.92f),
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .padding(14.dp)
-                                .graphicsLayer { if (!showFront) rotationY = 180f },
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(Icons.Filled.Close, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("NO", color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                    }
+                } else if (isSwipeFail) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.error.copy(alpha = 0.95f),
+                        shadowElevation = 4.dp,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .offset {
+                                IntOffset(
+                                    x = totalDragX.roundToInt(),
+                                    y = totalDragY.roundToInt(),
+                                )
                             }
+                            .padding(14.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Filled.Close, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("NO", color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
