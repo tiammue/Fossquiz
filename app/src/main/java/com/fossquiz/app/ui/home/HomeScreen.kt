@@ -2,6 +2,7 @@ package com.fossquiz.app.ui.home
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +22,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ShowChart
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Computer
@@ -53,11 +55,14 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
 import com.fossquiz.app.data.LibrarySet
+import com.fossquiz.app.data.StreakInfo
+import com.fossquiz.app.data.StreakManager
 import com.fossquiz.app.data.StudyRepository
 import com.fossquiz.app.server.WebServerManager
 import com.fossquiz.app.ui.EmptyMessage
@@ -68,12 +73,14 @@ import com.fossquiz.app.update.UpdateChecker
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 data class HomeState(
     val loaded: Boolean = false,
     val sets: List<LibrarySet> = emptyList(),
+    val streak: StreakInfo = StreakInfo(0, 0, false, 0, 0),
 )
 
 class HomeViewModel(private val repository: StudyRepository) : ViewModel() {
@@ -84,8 +91,14 @@ class HomeViewModel(private val repository: StudyRepository) : ViewModel() {
         viewModelScope.launch {
             // Seed before the first library emission so the home screen doesn't flash empty.
             runCatching { repository.seedSampleIfEmpty() }.onFailure { /* ignore */ }
-            repository.observeLibrary().collect { sets ->
-                _state.update { it.copy(loaded = true, sets = sets) }
+            combine(
+                repository.observeLibrary(),
+                repository.observeHistory(),
+            ) { sets, history ->
+                val streak = StreakManager.calculate(history)
+                HomeState(loaded = true, sets = sets, streak = streak)
+            }.collect { newState ->
+                _state.value = newState
             }
         }
     }
@@ -107,6 +120,7 @@ fun HomeRoute(
     onCreate: () -> Unit,
     onImport: () -> Unit,
     onWebServer: () -> Unit,
+    onHistory: (String?) -> Unit,
 ) {
     val vm = viewModel { HomeViewModel(repository) }
     val state by vm.state.collectAsState()
@@ -159,12 +173,74 @@ fun HomeRoute(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
-                Text("Fossquiz", style = MaterialTheme.typography.headlineLarge)
-                Text(
-                    "Study sets that stay on this device.",
-                    modifier = Modifier.padding(top = 4.dp, bottom = 16.dp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Fossquiz", style = MaterialTheme.typography.headlineLarge)
+                        Text(
+                            "Study sets that stay on this device.",
+                            modifier = Modifier.padding(top = 2.dp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+
+                    // Interactive Streak Badge
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (state.streak.studiedToday) {
+                            Color(0xFF1F6B4A).copy(alpha = 0.14f)
+                        } else if (state.streak.currentStreak > 0) {
+                            Color(0xFFC24E26).copy(alpha = 0.14f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (state.streak.studiedToday) {
+                                Color(0xFF1F6B4A).copy(alpha = 0.4f)
+                            } else if (state.streak.currentStreak > 0) {
+                                Color(0xFFC24E26).copy(alpha = 0.4f)
+                            } else {
+                                MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                            },
+                        ),
+                        modifier = Modifier.clickable { onHistory(null) },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                if (state.streak.studiedToday) "🔥" else if (state.streak.currentStreak > 0) "⏳" else "✨",
+                                fontSize = 20.sp,
+                            )
+                            Column {
+                                Text(
+                                    "${state.streak.currentStreak} day${if (state.streak.currentStreak == 1) "" else "s"}",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (state.streak.studiedToday) {
+                                        Color(0xFF1F6B4A)
+                                    } else if (state.streak.currentStreak > 0) {
+                                        Color(0xFFC24E26)
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                )
+                                Text(
+                                    if (state.streak.studiedToday) "Studied today" else if (state.streak.currentStreak > 0) "Study today!" else "Start streak",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontSize = 10.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
 
                 if (serverState.isRunning) {
                     val url = serverState.urls.firstOrNull() ?: "http://localhost:${serverState.port}"
@@ -226,14 +302,21 @@ fun HomeRoute(
                     shape = RoundedCornerShape(16.dp),
                 )
 
-                Row(modifier = Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     TextButton(onClick = onImport) {
                         Icon(Icons.Filled.FileUpload, contentDescription = null)
-                        Text("Import", modifier = Modifier.padding(start = 8.dp))
+                        Text("Import", modifier = Modifier.padding(start = 6.dp))
                     }
                     TextButton(onClick = onWebServer) {
                         Icon(Icons.Filled.Computer, contentDescription = null)
-                        Text("Web Server", modifier = Modifier.padding(start = 8.dp))
+                        Text("Web Server", modifier = Modifier.padding(start = 6.dp))
+                    }
+                    TextButton(onClick = { onHistory(null) }) {
+                        Icon(Icons.AutoMirrored.Filled.ShowChart, contentDescription = null)
+                        Text("History & Stats", modifier = Modifier.padding(start = 6.dp))
                     }
                 }
             }
@@ -274,51 +357,62 @@ fun HomeRoute(
 
 @Composable
 private fun SetCard(library: LibrarySet, onClick: () -> Unit) {
-    val accentIndex = library.set.id.hashCode().mod(Accents.size).let { if (it < 0) it + Accents.size else it }
+    val set = library.set
     val count = library.cards.size
-    val termLabel = if (count == 1) "1 card" else "$count cards"
-    val shape = RoundedCornerShape(20.dp)
+    val accent = Accents[kotlin.math.abs(set.id.hashCode()) % Accents.size]
+    val labelA = set.languageAName.ifBlank { "Language A" }
+    val labelB = set.languageBName.ifBlank { "Language B" }
+
     Surface(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth().clip(shape),
-        shape = shape,
+        shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+        modifier = Modifier.fillMaxWidth(),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(IntrinsicSize.Min),
-        ) {
+        Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
             Box(
                 modifier = Modifier
-                    .width(7.dp)
+                    .width(6.dp)
                     .fillMaxHeight()
-                    .background(Accents[accentIndex]),
+                    .clip(RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp))
+                    .background(accent),
             )
-            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 Text(
-                    library.set.title,
-                    style = MaterialTheme.typography.titleLarge,
+                    text = set.title,
+                    style = MaterialTheme.typography.titleMedium,
                     fontFamily = FontFamily.Serif,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
                 )
-                if (library.set.description.isNotBlank()) {
+                if (set.description.isNotBlank()) {
                     Text(
-                        library.set.description,
-                        modifier = Modifier.padding(top = 4.dp),
+                        text = set.description,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = if (count == 1) "1 card · $labelA ↔ $labelB" else "$count cards · $labelA ↔ $labelB",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = formatUpdated(set.updatedAt),
+                        style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Text(
-                    "$termLabel · ${formatUpdated(library.set.updatedAt)}",
-                    modifier = Modifier.padding(top = 8.dp),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
         }
     }

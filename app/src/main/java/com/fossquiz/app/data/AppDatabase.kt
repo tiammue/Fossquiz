@@ -8,8 +8,8 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [StudySetEntity::class, CardEntity::class],
-    version = 2,
+    entities = [StudySetEntity::class, CardEntity::class, StudySessionEntity::class],
+    version = 3,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -50,13 +50,35 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS study_history (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        setId TEXT NOT NULL,
+                        setTitle TEXT NOT NULL,
+                        mode TEXT NOT NULL,
+                        correctCount INTEGER NOT NULL,
+                        totalCount INTEGER NOT NULL,
+                        scorePercent INTEGER NOT NULL,
+                        timestamp INTEGER NOT NULL,
+                        durationSeconds INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_study_history_setId ON study_history(setId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_study_history_timestamp ON study_history(timestamp)")
+            }
+        }
+
         fun create(context: Context): AppDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
                 AppDatabase::class.java,
                 "fossquiz.db",
             )
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .fallbackToDestructiveMigration()
                 .build()
         }

@@ -15,6 +15,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.fossquiz.app.data.StudyRepository
 import com.fossquiz.app.ui.edit.EditRoute
+import com.fossquiz.app.ui.history.HistoryRoute
 import com.fossquiz.app.ui.home.HomeRoute
 import com.fossquiz.app.ui.imports.ImportRoute
 import com.fossquiz.app.ui.server.WebServerRoute
@@ -35,6 +36,7 @@ private object Routes {
     fun learn(id: String) = "learn/$id"
     fun match(id: String) = "match/$id"
     fun test(id: String) = "test/$id"
+    fun history(setId: String? = null) = if (setId != null) "history?setId=$setId" else "history"
 }
 
 private fun NavHostController.openSet(id: String, popImport: Boolean = false) {
@@ -77,6 +79,11 @@ fun FossquizNav(
                                 launchSingleTop = true
                             }
                         },
+                        onHistory = { setId ->
+                            nav.navigate(Routes.history(setId)) {
+                                launchSingleTop = true
+                            }
+                        },
                     )
                 }
                 composable(Routes.Import) {
@@ -100,6 +107,32 @@ fun FossquizNav(
                 }
                 composable(Routes.WebServer) {
                     WebServerRoute(
+                        onBack = { nav.popBackStack() },
+                    )
+                }
+                composable(
+                    route = "history?setId={setId}",
+                    arguments = listOf(
+                        navArgument("setId") {
+                            type = NavType.StringType
+                            nullable = true
+                            defaultValue = null
+                        },
+                    ),
+                ) { entry ->
+                    val setId = entry.arguments?.getString("setId")
+                    HistoryRoute(
+                        repository = repository,
+                        initialSetId = setId,
+                        onBack = { nav.popBackStack() },
+                    )
+                }
+                composable(
+                    route = "history",
+                ) {
+                    HistoryRoute(
+                        repository = repository,
+                        initialSetId = null,
                         onBack = { nav.popBackStack() },
                     )
                 }
@@ -150,6 +183,9 @@ fun FossquizNav(
                         },
                         onTest = {
                             nav.navigate(Routes.test(setId)) { launchSingleTop = true }
+                        },
+                        onHistory = {
+                            nav.navigate(Routes.history(setId)) { launchSingleTop = true }
                         },
                     )
                 }

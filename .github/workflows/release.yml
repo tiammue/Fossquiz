@@ -24,6 +24,11 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Run unit tests
+        run: |
+          chmod +x gradlew
+          ./gradlew testDebugUnitTest
+
       - name: Parse version from tag
         id: version
         shell: bash
@@ -98,5 +103,3 @@ jobs:
           files: |
             dist/${{ steps.artifacts.outputs.apk_name }}
             dist/latest.json
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

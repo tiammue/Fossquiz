@@ -1,4 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="paper">#131311</color>
+    <color name="widget_bg">#1E1C1A</color>
+    <color name="widget_border">#33302C</color>
+    <color name="widget_text_primary">#F5EFE6</color>
+    <color name="widget_text_secondary">#9E968B</color>
+    <color name="widget_terracotta">#E8885A</color>
+    <color name="widget_forest">#8FD6B0</color>
+    <color name="widget_tag_bg">#2A2724</color>
 </resources>

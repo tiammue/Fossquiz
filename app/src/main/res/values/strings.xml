@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Fossquiz</string>
+    <string name="widget_streak_name">Study Streak</string>
+    <string name="widget_streak_description">Track your daily Fossquiz study streak and cards studied.</string>
 </resources>

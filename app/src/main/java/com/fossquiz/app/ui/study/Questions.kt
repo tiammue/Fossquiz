@@ -34,6 +34,11 @@ sealed interface Question {
     ) : Question
 }
 
+enum class TestDirection {
+    A_TO_B,
+    B_TO_A,
+}
+
 fun buildQuestions(
     cards: List<CardEntity>,
     languageAName: String = "Language A",
@@ -55,7 +60,20 @@ fun buildTestQuestions(
     cards: List<CardEntity>,
     languageAName: String = "Language A",
     languageBName: String = "Language B",
-): List<Question> = buildQuestions(cards, languageAName, languageBName)
+    direction: TestDirection = TestDirection.A_TO_B,
+): List<Question> {
+    if (cards.isEmpty()) return emptyList()
+    val isReverse = direction == TestDirection.B_TO_A
+    return cards.shuffled().mapIndexed { index, card ->
+        val preferWritten = cards.size < 2 || index % 2 == 0
+        if (preferWritten) {
+            writtenQuestion(cards, card, reverse = isReverse, languageAName, languageBName)
+        } else {
+            choiceQuestion(cards, card, reverse = isReverse, languageAName, languageBName)
+                ?: writtenQuestion(cards, card, reverse = isReverse, languageAName, languageBName)
+        }
+    }
+}
 
 private fun writtenQuestion(
     cards: List<CardEntity>,
@@ -64,7 +82,7 @@ private fun writtenQuestion(
     languageAName: String,
     languageBName: String,
 ): Question.Written {
-    val flip = reverse && cards.size > 1
+    val flip = reverse
     return if (flip) {
         Question.Written(
             cardId = card.id,

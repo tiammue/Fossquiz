@@ -2,4 +2,11 @@
 <resources>
     <color name="paper">#F3EEE4</color>
     <color name="ic_launcher_background">#C24E26</color>
+    <color name="widget_bg">#FFFBF5</color>
+    <color name="widget_border">#E2DACB</color>
+    <color name="widget_text_primary">#1C1915</color>
+    <color name="widget_text_secondary">#7A746B</color>
+    <color name="widget_terracotta">#C24E26</color>
+    <color name="widget_forest">#1F6B4A</color>
+    <color name="widget_tag_bg">#F0EAE1</color>
 </resources>

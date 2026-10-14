@@ -24,6 +24,10 @@
           <svg viewBox="0 0 24 24" fill="currentColor"><path d="M4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6zm16-4H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm0 14H8V4h12v12z"/></svg>
           Study Sets
         </button>
+        <button class="nav-btn" data-view="history" id="nav-btn-history">
+          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M16 6l2.29 2.29-4.88 4.88-4-4L2 16.59 3.41 18l6-6 4 4 6.3-6.29L22 12V6z"/></svg>
+          History & Stats
+        </button>
         <button class="nav-btn" data-view="import" id="nav-btn-import">
           <svg viewBox="0 0 24 24" fill="currentColor"><path d="M9 16h6v-6h4l-7-7-7 7h4zm-4 2h14v2H5z"/></svg>
           Import & Upload
@@ -78,6 +82,94 @@
         <div class="empty-actions">
           <button class="btn btn-primary" id="btn-empty-import">Import JSON</button>
           <button class="btn btn-secondary" id="btn-empty-create">Create Set</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW: HISTORY & STATS -->
+    <section id="view-history" class="view-panel">
+      <div class="view-header">
+        <div>
+          <h1 class="view-title">Study History & Stats</h1>
+          <p class="view-subtitle">Track your accuracy, performance trends, and study progress over time.</p>
+        </div>
+        <div class="view-header-actions">
+          <button class="btn btn-ghost" id="btn-clear-history" style="color:var(--error);">
+            Clear History
+          </button>
+        </div>
+      </div>
+
+      <!-- Filters -->
+      <div class="history-filters-bar">
+        <div class="form-group" style="margin-bottom:0;">
+          <label for="history-filter-set">Filter by Set:</label>
+          <select id="history-filter-set" class="input-sm" style="padding: 8px 12px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--bg-surface); color: var(--text-main);">
+            <option value="">All Sets</option>
+          </select>
+        </div>
+        <div class="form-group" style="margin-bottom:0;">
+          <label for="history-filter-mode">Study Mode:</label>
+          <select id="history-filter-mode" class="input-sm" style="padding: 8px 12px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--bg-surface); color: var(--text-main);">
+            <option value="">All Modes</option>
+            <option value="flashcards">Flashcards</option>
+            <option value="quiz">Quiz / Test</option>
+            <option value="learn">Learn</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- KPI Metric Cards -->
+      <div class="history-metrics-grid">
+        <div class="metric-card">
+          <span class="metric-label">Overall Accuracy</span>
+          <span class="metric-value" id="history-accuracy-val">0%</span>
+          <span class="metric-sub" id="history-accuracy-sub">0 right of 0 cards</span>
+        </div>
+        <div class="metric-card">
+          <span class="metric-label">Total Sessions</span>
+          <span class="metric-value" id="history-sessions-val">0</span>
+          <span class="metric-sub" id="history-sessions-sub">0 cards reviewed</span>
+        </div>
+        <div class="metric-card">
+          <span class="metric-label">Study Streak</span>
+          <span class="metric-value" id="history-streak-val">0 days</span>
+          <span class="metric-sub">Consecutive study days</span>
+        </div>
+      </div>
+
+      <!-- Visual Charts Grid -->
+      <div class="history-charts-grid">
+        <div class="chart-card">
+          <div class="chart-header">
+            <h4>Score Performance Trend</h4>
+            <span class="chart-sub">Accuracy % over recent study sessions</span>
+          </div>
+          <div id="chart-trend-container" class="chart-container"></div>
+        </div>
+
+        <div class="chart-card">
+          <div class="chart-header">
+            <h4>Right vs Wrong Breakdown</h4>
+            <span class="chart-sub">Overall correct and incorrect distribution</span>
+          </div>
+          <div id="chart-donut-container" class="chart-container"></div>
+        </div>
+
+        <div class="chart-card chart-card-wide">
+          <div class="chart-header">
+            <h4>Weekly Activity</h4>
+            <span class="chart-sub">Cards & sessions practiced in the last 7 days</span>
+          </div>
+          <div id="chart-bar-container" class="chart-container"></div>
+        </div>
+      </div>
+
+      <!-- Session History Log -->
+      <div class="history-log-section">
+        <h3>Recent Sessions</h3>
+        <div id="history-table-container">
+          <!-- Rendered dynamically -->
         </div>
       </div>
     </section>
@@ -161,6 +253,18 @@
           </div>
         </div>
 
+        <!-- Grade Buttons: Say whether you got it right or wrong -->
+        <div class="flashcard-grade-buttons">
+          <button class="btn btn-grade btn-grade-wrong" id="btn-fc-wrong" title="Mark Wrong (1)">
+            <svg viewBox="0 0 24 24" fill="currentColor"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+            Got it wrong
+          </button>
+          <button class="btn btn-grade btn-grade-right" id="btn-fc-right" title="Mark Right (2)">
+            <svg viewBox="0 0 24 24" fill="currentColor"><path d="M9 16.2L4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4L9 16.2z"/></svg>
+            Got it right
+          </button>
+        </div>
+
         <div class="flashcard-controls">
           <button class="btn btn-secondary btn-nav" id="btn-fc-prev" title="Previous card (Left Arrow)">
             <svg viewBox="0 0 24 24" fill="currentColor"><path d="M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z"/></svg>
@@ -177,10 +281,27 @@
 
         <div class="keyboard-legend">
           <span><kbd>Space</kbd> Flip</span>
+          <span><kbd>1</kbd> Wrong</span>
+          <span><kbd>2</kbd> Right</span>
           <span><kbd>←</kbd> <kbd>→</kbd> Navigate</span>
           <span><kbd>S</kbd> Star</span>
           <span><kbd>R</kbd> Shuffle</span>
-          <span><kbd>F</kbd> Swap Side</span>
+        </div>
+
+        <!-- Flashcard Finished Results Overlay -->
+        <div id="flashcard-results" class="quiz-box" style="display: none; margin-top: 20px;">
+          <div class="quiz-score-banner">
+            <div class="score-circle">
+              <span id="fc-score-pct">100%</span>
+            </div>
+            <h2 id="fc-score-msg">Deck Completed! 🎉</h2>
+            <p id="fc-score-summary">You got 8 out of 10 right.</p>
+          </div>
+          <div class="quiz-results-actions">
+            <button class="btn btn-primary" id="btn-fc-retry-missed" style="display: none;">Practice Missed Cards</button>
+            <button class="btn btn-secondary" id="btn-fc-retry-all">Practice Whole Deck</button>
+          </div>
+          <div id="fc-breakdown-list" class="quiz-breakdown-table" style="margin-top: 16px;"></div>
         </div>
       </div>
 
@@ -277,7 +398,7 @@
           </div>
 
           <div class="quiz-breakdown">
-            <h3>Question Review</h3>
+            <h3>Question Review (Click "I was right" to override any score)</h3>
             <div id="quiz-breakdown-list" class="quiz-breakdown-table">
               <!-- Rendered items -->
             </div>

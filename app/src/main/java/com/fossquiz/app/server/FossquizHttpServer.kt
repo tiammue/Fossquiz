@@ -4,6 +4,7 @@ import android.content.res.AssetManager
 import com.fossquiz.app.data.CardEntity
 import com.fossquiz.app.data.ImportedSet
 import com.fossquiz.app.data.StudyRepository
+import com.fossquiz.app.data.StudySessionEntity
 import com.fossquiz.app.data.StudySetEntity
 import com.fossquiz.app.data.VocabCard
 import com.fossquiz.app.data.VocabJson
@@ -73,6 +74,13 @@ class FossquizHttpServer(
                         }.toString(),
                     )
 
+                // History endpoints
+                method == Method.GET && uri == "/api/history" -> handleGetHistory(session)
+                method == Method.POST && uri == "/api/history" -> handleCreateHistory(session)
+                method == Method.DELETE && uri == "/api/history" -> handleClearHistory()
+                method == Method.DELETE && uri.startsWith("/api/history/") ->
+                    handleDeleteHistoryItem(uri.removePrefix("/api/history/"))
+
                 // Sets collection
                 method == Method.GET && uri == "/api/sets" -> handleGetSets()
                 method == Method.POST && uri == "/api/import" -> handleImport(session)
@@ -91,6 +99,73 @@ class FossquizHttpServer(
                 }.toString(),
             )
         }
+    }
+
+    private fun handleGetHistory(session: IHTTPSession): Response {
+        val setId = session.parms["setId"]
+        val list = runBlocking { repository.getAllSessions() }
+            .filter { setId.isNullOrBlank() || it.setId == setId }
+        val json = buildJsonArray {
+            for (item in list) {
+                add(
+                    buildJsonObject {
+                        put("id", item.id)
+                        put("setId", item.setId)
+                        put("setTitle", item.setTitle)
+                        put("mode", item.mode)
+                        put("correctCount", item.correctCount)
+                        put("totalCount", item.totalCount)
+                        put("scorePercent", item.scorePercent)
+                        put("timestamp", item.timestamp)
+                        put("durationSeconds", item.durationSeconds)
+                    },
+                )
+            }
+        }.toString()
+        return jsonResponse(Response.Status.OK, json)
+    }
+
+    private fun handleCreateHistory(session: IHTTPSession): Response {
+        val body = extractBody(session)
+        val root = try {
+            jsonParser.parseToJsonElement(body).jsonObject
+        } catch (_: Exception) {
+            return jsonResponse(Response.Status.BAD_REQUEST, """{"error":"Invalid JSON"}""")
+        }
+
+        val id = root["id"]?.jsonPrimitive?.content ?: UUID.randomUUID().toString()
+        val setId = root["setId"]?.jsonPrimitive?.content ?: ""
+        val setTitle = root["setTitle"]?.jsonPrimitive?.content ?: "Vocabulary Set"
+        val mode = root["mode"]?.jsonPrimitive?.content ?: "quiz"
+        val correct = root["correctCount"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0
+        val total = root["totalCount"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0
+        val score = if (total > 0) (correct * 100) / total else 0
+        val timestamp = root["timestamp"]?.jsonPrimitive?.longOrNull ?: System.currentTimeMillis()
+        val duration = root["durationSeconds"]?.jsonPrimitive?.longOrNull ?: 0L
+
+        val entity = StudySessionEntity(
+            id = id,
+            setId = setId,
+            setTitle = setTitle,
+            mode = mode,
+            correctCount = correct,
+            totalCount = total,
+            scorePercent = score,
+            timestamp = timestamp,
+            durationSeconds = duration,
+        )
+        runBlocking { repository.logSession(entity) }
+        return jsonResponse(Response.Status.OK, """{"status":"logged","id":"$id"}""")
+    }
+
+    private fun handleDeleteHistoryItem(id: String): Response {
+        runBlocking { repository.deleteSession(id) }
+        return jsonResponse(Response.Status.OK, """{"status":"deleted"}""")
+    }
+
+    private fun handleClearHistory(): Response {
+        runBlocking { repository.clearHistory() }
+        return jsonResponse(Response.Status.OK, """{"status":"cleared"}""")
     }
 
     private fun handleGetSets(): Response {
@@ -148,6 +223,7 @@ class FossquizHttpServer(
         val set = runBlocking { repository.getSet(setId) }
             ?: return jsonResponse(Response.Status.NOT_FOUND, """{"error":"Set not found"}""")
         val cards = runBlocking { repository.getCards(setId) }
+
         val json = buildJsonObject {
             put("id", set.id)
             put("title", set.title)
@@ -176,6 +252,7 @@ class FossquizHttpServer(
                 },
             )
         }.toString()
+
         return jsonResponse(Response.Status.OK, json)
     }
 
@@ -184,14 +261,14 @@ class FossquizHttpServer(
         if (body.isBlank()) {
             return jsonResponse(Response.Status.BAD_REQUEST, """{"error":"No JSON content provided"}""")
         }
-        val fallbackTitle = session.parameters["title"]?.firstOrNull()?.takeIf { it.isNotBlank() } ?: "Imported vocabulary"
+
         val parsed = try {
-            VocabJson.parse(body, fallbackTitle)
+            VocabJson.parse(body, "Web import")
         } catch (e: Exception) {
             return jsonResponse(
                 Response.Status.BAD_REQUEST,
                 buildJsonObject {
-                    put("error", e.message ?: "Failed to parse vocabulary JSON")
+                    put("error", e.message ?: "Failed to parse JSON")
                 }.toString(),
             )
         }
@@ -287,33 +364,44 @@ class FossquizHttpServer(
             updatedAt = now,
         )
 
-        val updatedCards = if (cardsArray != null) {
-            cardsArray.mapIndexedNotNull { index, element ->
-                val cardObj = element as? JsonObject ?: return@mapIndexedNotNull null
-                val id = cardObj["id"]?.jsonPrimitive?.content?.trim().orEmpty().ifBlank { UUID.randomUUID().toString() }
-                val a = cardObj["languageA"]?.jsonPrimitive?.content?.trim().orEmpty()
-                val b = cardObj["languageB"]?.jsonPrimitive?.content?.trim().orEmpty()
-                val notes = cardObj["notes"]?.jsonPrimitive?.content?.trim().orEmpty()
-                val starred = cardObj["starred"]?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: false
-                if (a.isNotBlank() && b.isNotBlank()) {
-                    CardEntity(
-                        id = id,
-                        setId = setId,
-                        languageA = a,
-                        languageB = b,
-                        notes = notes,
-                        position = index,
-                        starred = starred,
-                    )
-                } else null
-            }
-        } else {
-            runBlocking { repository.getCards(setId) }
+        val newCards = cardsArray?.mapIndexedNotNull { index, element ->
+            val cardObj = element as? JsonObject ?: return@mapIndexedNotNull null
+            val cardId = cardObj["id"]?.jsonPrimitive?.content?.takeUnless { it.startsWith("temp-") }
+                ?: UUID.randomUUID().toString()
+            val a = cardObj["languageA"]?.jsonPrimitive?.content?.trim().orEmpty()
+            val b = cardObj["languageB"]?.jsonPrimitive?.content?.trim().orEmpty()
+            val notes = cardObj["notes"]?.jsonPrimitive?.content?.trim().orEmpty()
+            val starred = cardObj["starred"]?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: false
+
+            if (a.isNotBlank() && b.isNotBlank()) {
+                CardEntity(
+                    id = cardId,
+                    setId = setId,
+                    languageA = a,
+                    languageB = b,
+                    notes = notes,
+                    position = index,
+                    starred = starred,
+                )
+            } else null
         }
 
-        runBlocking { repository.save(updatedSet, updatedCards) }
+        runBlocking {
+            if (newCards != null) {
+                repository.save(updatedSet, newCards)
+            } else {
+                val currentCards = repository.getCards(setId)
+                repository.save(updatedSet, currentCards)
+            }
+        }
 
-        return jsonResponse(Response.Status.OK, """{"success":true}""")
+        return jsonResponse(
+            Response.Status.OK,
+            buildJsonObject {
+                put("success", true)
+                put("id", setId)
+            }.toString(),
+        )
     }
 
     private fun handleDeleteSet(setId: String): Response {
@@ -323,14 +411,16 @@ class FossquizHttpServer(
 
     private fun handleToggleCardStar(setId: String, cardId: String): Response {
         val cards = runBlocking { repository.getCards(setId) }
-        val target = cards.find { it.id == cardId }
+        val card = cards.firstOrNull { it.id == cardId }
             ?: return jsonResponse(Response.Status.NOT_FOUND, """{"error":"Card not found"}""")
-        val updated = target.copy(starred = !target.starred)
+
+        val updated = card.copy(starred = !card.starred)
         runBlocking { repository.updateCard(updated) }
+
         return jsonResponse(
             Response.Status.OK,
             buildJsonObject {
-                put("success", true)
+                put("id", card.id)
                 put("starred", updated.starred)
             }.toString(),
         )
@@ -387,46 +477,33 @@ class FossquizHttpServer(
     }
 
     private fun extractBody(session: IHTTPSession): String {
-        // NanoHTTPD defaults ContentType encoding to US-ASCII if charset is omitted,
-        // which corrupts non-ASCII characters (e.g. Spanish accents, German umlauts) into \uFFFD.
-        // Force UTF-8 encoding in session headers before parseBody is called.
-        val ct = session.headers["content-type"]
-        if (ct != null && !ct.contains("charset", ignoreCase = true)) {
-            (session.headers as? MutableMap<String, String>)?.put("content-type", "$ct; charset=UTF-8")
-        }
-
-        val files = HashMap<String, String>()
-        try {
-            session.parseBody(files)
-        } catch (_: Exception) {}
-
-        // Check multipart uploaded files
-        for ((key, path) in files) {
-            if (key != "postData") {
-                val file = File(path)
-                if (file.exists() && file.isFile) {
-                    val content = file.readText(Charsets.UTF_8)
-                    if (content.isNotBlank()) return content
+        return try {
+            val length = session.headers["content-length"]?.toIntOrNull() ?: 0
+            if (length > 0) {
+                val buffer = ByteArray(length)
+                var totalRead = 0
+                while (totalRead < length) {
+                    val read = session.inputStream.read(buffer, totalRead, length - totalRead)
+                    if (read == -1) break
+                    totalRead += read
                 }
+                String(buffer, 0, totalRead, Charsets.UTF_8)
+            } else {
+                val files = HashMap<String, String>()
+                session.parseBody(files)
+                files["postData"] ?: ""
             }
+        } catch (_: Exception) {
+            val files = HashMap<String, String>()
+            try {
+                session.parseBody(files)
+                files["postData"] ?: ""
+            } catch (_: Exception) { "" }
         }
-
-        // Check postData
-        val postData = files["postData"]
-        if (!postData.isNullOrBlank()) {
-            val file = File(postData)
-            if (file.exists() && file.isFile) {
-                return file.readText(Charsets.UTF_8)
-            }
-            return postData
-        }
-
-        return session.parameters["content"]?.firstOrNull() ?: session.parameters["json"]?.firstOrNull() ?: ""
     }
 
-    private fun jsonResponse(status: Response.IStatus, json: String): Response {
-        val response = newFixedLengthResponse(status, "application/json; charset=UTF-8", json)
-        return corsResponse(response)
+    private fun jsonResponse(status: Response.Status, json: String): Response {
+        return corsResponse(newFixedLengthResponse(status, "application/json; charset=UTF-8", json))
     }
 
     private fun corsResponse(response: Response): Response {

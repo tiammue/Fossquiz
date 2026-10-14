@@ -8,7 +8,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.fossquiz.app.data.CardEntity
 import com.fossquiz.app.data.StudyRepository
+import com.fossquiz.app.data.StudySessionEntity
 import kotlinx.coroutines.launch
+import java.util.UUID
 
 class SessionViewModel(
     private val repository: StudyRepository,
@@ -61,5 +63,38 @@ class SessionViewModel(
         if (bestMatchMillis != 0L && millis >= bestMatchMillis) return
         bestMatchMillis = millis
         viewModelScope.launch { repository.setBestMatch(setId, millis) }
+    }
+
+    fun logStudySession(
+        mode: String,
+        correctCount: Int,
+        totalCount: Int,
+        durationSeconds: Long = 0,
+        sessionId: String = UUID.randomUUID().toString(),
+    ): String {
+        val score = if (totalCount > 0) (correctCount * 100) / totalCount else 0
+        viewModelScope.launch {
+            repository.logSession(
+                StudySessionEntity(
+                    id = sessionId,
+                    setId = setId,
+                    setTitle = title.ifBlank { "Vocabulary Set" },
+                    mode = mode,
+                    correctCount = correctCount,
+                    totalCount = totalCount,
+                    scorePercent = score,
+                    timestamp = System.currentTimeMillis(),
+                    durationSeconds = durationSeconds,
+                ),
+            )
+        }
+        return sessionId
+    }
+
+    fun updateSessionScore(sessionId: String, correctCount: Int, totalCount: Int) {
+        val score = if (totalCount > 0) (correctCount * 100) / totalCount else 0
+        viewModelScope.launch {
+            repository.updateSessionScore(sessionId, correctCount, score)
+        }
     }
 }

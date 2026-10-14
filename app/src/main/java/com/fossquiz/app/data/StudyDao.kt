@@ -5,6 +5,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
+import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -12,25 +13,31 @@ interface StudyDao {
     @Query("SELECT * FROM study_sets ORDER BY updatedAt DESC")
     fun observeSets(): Flow<List<StudySetEntity>>
 
-    @Query("SELECT * FROM cards ORDER BY position ASC")
-    fun observeAllCards(): Flow<List<CardEntity>>
-
     @Query("SELECT * FROM study_sets WHERE id = :id")
     fun observeSet(id: String): Flow<StudySetEntity?>
-
-    @Query("SELECT * FROM cards WHERE setId = :setId ORDER BY position ASC")
-    fun observeCards(setId: String): Flow<List<CardEntity>>
 
     @Query("SELECT * FROM study_sets WHERE id = :id")
     suspend fun getSet(id: String): StudySetEntity?
 
+    @Upsert
+    suspend fun upsertSet(set: StudySetEntity)
+
+    @Query("DELETE FROM study_sets WHERE id = :id")
+    suspend fun deleteSetById(id: String)
+
+    @Query("UPDATE study_sets SET bestMatchMillis = :millis, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun updateBestMatch(id: String, millis: Long, updatedAt: Long = System.currentTimeMillis())
+
+    @Query("SELECT * FROM cards WHERE setId = :setId ORDER BY position ASC")
+    fun observeCards(setId: String): Flow<List<CardEntity>>
+
     @Query("SELECT * FROM cards WHERE setId = :setId ORDER BY position ASC")
     suspend fun getCards(setId: String): List<CardEntity>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertSet(set: StudySetEntity)
+    @Query("SELECT * FROM cards ORDER BY setId, position ASC")
+    fun observeAllCards(): Flow<List<CardEntity>>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertCards(cards: List<CardEntity>)
 
     @Update
@@ -39,9 +46,28 @@ interface StudyDao {
     @Query("DELETE FROM cards WHERE setId = :setId")
     suspend fun deleteCardsForSet(setId: String)
 
-    @Query("DELETE FROM study_sets WHERE id = :id")
-    suspend fun deleteSetById(id: String)
+    // History methods
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSession(session: StudySessionEntity)
 
-    @Query("UPDATE study_sets SET bestMatchMillis = :millis WHERE id = :id")
-    suspend fun updateBestMatch(id: String, millis: Long)
+    @Query("SELECT * FROM study_history ORDER BY timestamp DESC")
+    fun observeAllSessions(): Flow<List<StudySessionEntity>>
+
+    @Query("SELECT * FROM study_history ORDER BY timestamp DESC")
+    suspend fun getAllSessionsDirect(): List<StudySessionEntity>
+
+    @Query("SELECT * FROM study_history WHERE setId = :setId ORDER BY timestamp DESC")
+    fun observeSessionsForSet(setId: String): Flow<List<StudySessionEntity>>
+
+    @Query("SELECT * FROM study_history WHERE id = :id")
+    suspend fun getSession(id: String): StudySessionEntity?
+
+    @Query("DELETE FROM study_history WHERE id = :id")
+    suspend fun deleteSessionById(id: String)
+
+    @Query("DELETE FROM study_history")
+    suspend fun clearAllSessions()
+
+    @Query("UPDATE study_history SET correctCount = :correctCount, scorePercent = :scorePercent WHERE id = :id")
+    suspend fun updateSessionScore(id: String, correctCount: Int, scorePercent: Int)
 }

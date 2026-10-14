@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ShowChart
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -36,6 +37,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -115,6 +117,7 @@ fun SetRoute(
     onLearn: () -> Unit,
     onMatch: () -> Unit,
     onTest: () -> Unit,
+    onHistory: () -> Unit,
 ) {
     val vm = viewModel(key = "set-$setId") { SetViewModel(repository, setId) }
     val details by vm.details.collectAsState()
@@ -141,6 +144,14 @@ fun SetRoute(
                         Icon(Icons.Filled.MoreVert, contentDescription = "Set actions")
                     }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Study history") },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.ShowChart, contentDescription = null) },
+                            onClick = {
+                                menuOpen = false
+                                onHistory()
+                            },
+                        )
                         DropdownMenuItem(
                             text = { Text("Edit vocabulary") },
                             leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) },
@@ -182,34 +193,39 @@ fun SetRoute(
             }
         },
     ) { padding ->
-        when {
-            !details.loaded -> LoadingBox(Modifier.padding(padding))
-            set == null -> EmptyMessage(
-                title = "This set is gone",
+        if (!details.loaded) {
+            LoadingBox(Modifier.padding(padding))
+            return@AppScaffold
+        }
+        if (set == null) {
+            EmptyMessage(
+                title = "Set not found",
                 body = "It may have been deleted.",
                 modifier = Modifier.padding(padding),
-                actionLabel = "Back",
+                actionLabel = "Back to sets",
                 onAction = onBack,
             )
-            else -> SetBody(
-                padding = padding,
-                set = set,
-                cards = cards,
-                playable = playable,
-                onEdit = onEdit,
-                onFlashcards = onFlashcards,
-                onLearn = onLearn,
-                onMatch = onMatch,
-                onTest = onTest,
-                onToggleStar = vm::toggleStar,
-            )
+            return@AppScaffold
         }
+        SetBody(
+            padding = padding,
+            set = set,
+            cards = cards,
+            playable = playable,
+            onEdit = onEdit,
+            onHistory = onHistory,
+            onFlashcards = onFlashcards,
+            onLearn = onLearn,
+            onMatch = onMatch,
+            onTest = onTest,
+            onToggleStar = vm::toggleStar,
+        )
     }
 
     if (confirmDelete) {
         ConfirmDialog(
             title = "Delete this set?",
-            body = "The vocabulary in “${set?.title ?: "this set"}” will be removed from this device.",
+            body = "The vocabulary in \u201c${set?.title ?: "this set"}\u201d will be removed from this device.",
             confirmLabel = "Delete",
             destructive = true,
             onConfirm = {
@@ -233,6 +249,7 @@ private fun SetBody(
     cards: List<CardEntity>,
     playable: Int,
     onEdit: () -> Unit,
+    onHistory: () -> Unit,
     onFlashcards: () -> Unit,
     onLearn: () -> Unit,
     onMatch: () -> Unit,
@@ -260,9 +277,9 @@ private fun SetBody(
             }
             val meta = buildString {
                 append(if (cards.size == 1) "1 card" else "${cards.size} cards")
-                append(" · $labelA ↔ $labelB")
-                if (starred > 0) append(" · $starred starred")
-                if (set.bestMatchMillis > 0) append(" · Best match ${formatDuration(set.bestMatchMillis)}")
+                append(" \u00b7 $labelA \u2194 $labelB")
+                if (starred > 0) append(" \u00b7 $starred starred")
+                if (set.bestMatchMillis > 0) append(" \u00b7 Best match ${formatDuration(set.bestMatchMillis)}")
             }
             Text(
                 meta,
@@ -270,9 +287,18 @@ private fun SetBody(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Button(onClick = onEdit, modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
-                Icon(Icons.Filled.Edit, contentDescription = null)
-                Text("Edit vocabulary", modifier = Modifier.padding(start = 8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Button(onClick = onEdit, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Filled.Edit, contentDescription = null)
+                    Text("Edit vocabulary", modifier = Modifier.padding(start = 8.dp))
+                }
+                OutlinedButton(onClick = onHistory, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.AutoMirrored.Filled.ShowChart, contentDescription = null)
+                    Text("History & Stats", modifier = Modifier.padding(start = 8.dp))
+                }
             }
         }
         item {
@@ -323,34 +349,40 @@ private fun SetBody(
                 fontFamily = FontFamily.Serif,
             )
             Text(
-                "$labelA · $labelB · Notes",
+                "$labelA \u00b7 $labelB \u00b7 Notes",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         if (cards.isEmpty()) {
             item {
-                EmptyMessage(
-                    title = "No vocabulary yet",
-                    body = "Open the editor and add Language A, Language B, and optional notes for each card.",
-                    actionLabel = "Edit vocabulary",
-                    onAction = onEdit,
+                Text(
+                    "No cards yet. Tap Edit above to add some.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 16.dp),
                 )
             }
         } else {
             items(cards, key = { it.id }) { card ->
-                Column {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surface,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         VocabRow(
-                            languageA = card.languageA.ifBlank { "—" },
-                            languageB = card.languageB.ifBlank { "—" },
+                            languageA = card.languageA,
+                            languageB = card.languageB,
                             notes = card.notes,
                             modifier = Modifier.weight(1f),
                         )
                         IconButton(onClick = { onToggleStar(card) }) {
                             Icon(
                                 imageVector = if (card.starred) Icons.Filled.Star else Icons.Filled.StarBorder,
-                                contentDescription = if (card.starred) "Unstar" else "Star",
+                                contentDescription = if (card.starred) "Unstar card" else "Star card",
                                 tint = if (card.starred) {
                                     MaterialTheme.colorScheme.primary
                                 } else {
@@ -359,37 +391,9 @@ private fun SetBody(
                             )
                         }
                     }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
-                }
-            }
-            item {
-                OutlinedButton(onClick = onEdit, modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
-                    Icon(Icons.Filled.Edit, contentDescription = null)
-                    Text("Edit vocabulary", modifier = Modifier.padding(start = 8.dp))
                 }
             }
         }
-    }
-}
-
-private fun copyJson(context: Context, set: StudySetEntity, cards: List<CardEntity>) {
-    val json = jsonFor(set, cards)
-    val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return
-    clipboard.setPrimaryClip(ClipData.newPlainText(set.title, json))
-}
-
-private fun shareJson(context: Context, set: StudySetEntity, cards: List<CardEntity>): Boolean {
-    val json = jsonFor(set, cards)
-    val send = Intent(Intent.ACTION_SEND).apply {
-        type = "text/plain"
-        putExtra(Intent.EXTRA_SUBJECT, set.title)
-        putExtra(Intent.EXTRA_TEXT, json)
-    }
-    return try {
-        context.startActivity(Intent.createChooser(send, "Share set"))
-        true
-    } catch (_: ActivityNotFoundException) {
-        false
     }
 }
 
@@ -401,4 +405,26 @@ private fun jsonFor(set: StudySetEntity, cards: List<CardEntity>): String {
         languageBName = set.languageBName,
         cards = cards.map { VocabCard(it.languageA, it.languageB, it.notes) },
     )
+}
+
+private fun copyJson(context: Context, set: StudySetEntity, cards: List<CardEntity>) {
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    val json = jsonFor(set, cards)
+    clipboard.setPrimaryClip(ClipData.newPlainText("Fossquiz set", json))
+}
+
+private fun shareJson(context: Context, set: StudySetEntity, cards: List<CardEntity>): Boolean {
+    val json = jsonFor(set, cards)
+    val sendIntent = Intent().apply {
+        action = Intent.ACTION_SEND
+        putExtra(Intent.EXTRA_TITLE, set.title)
+        putExtra(Intent.EXTRA_TEXT, json)
+        type = "text/plain"
+    }
+    return try {
+        context.startActivity(Intent.createChooser(sendIntent, "Share \u201c${set.title}\u201d"))
+        true
+    } catch (_: ActivityNotFoundException) {
+        false
+    }
 }

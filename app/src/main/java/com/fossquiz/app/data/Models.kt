@@ -39,6 +39,25 @@ data class CardEntity(
     val starred: Boolean = false,
 )
 
+@Entity(
+    tableName = "study_history",
+    indices = [
+        Index("setId"),
+        Index("timestamp"),
+    ],
+)
+data class StudySessionEntity(
+    @PrimaryKey val id: String,
+    val setId: String,
+    val setTitle: String,
+    val mode: String, // "flashcards", "test", "learn", "match"
+    val correctCount: Int,
+    val totalCount: Int,
+    val scorePercent: Int,
+    val timestamp: Long,
+    val durationSeconds: Long = 0,
+)
+
 data class LibrarySet(
     val set: StudySetEntity,
     val cards: List<CardEntity>,

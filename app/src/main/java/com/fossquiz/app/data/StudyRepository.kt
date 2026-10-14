@@ -2,6 +2,7 @@ package com.fossquiz.app.data
 
 import android.content.Context
 import androidx.room.withTransaction
+import com.fossquiz.app.widget.StreakWidgetProvider
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
@@ -52,6 +53,35 @@ class StudyRepository(
     }
 
     suspend fun setBestMatch(id: String, millis: Long) = dao.updateBestMatch(id, millis)
+
+    // History methods
+    fun observeHistory(setId: String? = null): Flow<List<StudySessionEntity>> {
+        return if (setId != null) dao.observeSessionsForSet(setId) else dao.observeAllSessions()
+    }
+
+    suspend fun getAllSessions(): List<StudySessionEntity> = dao.getAllSessionsDirect()
+
+    suspend fun logSession(session: StudySessionEntity) {
+        dao.insertSession(session)
+        StreakWidgetProvider.notifyStreakChanged(appContext)
+    }
+
+    suspend fun getSession(id: String): StudySessionEntity? = dao.getSession(id)
+
+    suspend fun updateSessionScore(id: String, correctCount: Int, scorePercent: Int) {
+        dao.updateSessionScore(id, correctCount, scorePercent)
+        StreakWidgetProvider.notifyStreakChanged(appContext)
+    }
+
+    suspend fun deleteSession(id: String) {
+        dao.deleteSessionById(id)
+        StreakWidgetProvider.notifyStreakChanged(appContext)
+    }
+
+    suspend fun clearHistory() {
+        dao.clearAllSessions()
+        StreakWidgetProvider.notifyStreakChanged(appContext)
+    }
 
     suspend fun importAll(sets: List<ImportedSet>): List<String> {
         if (sets.isEmpty()) return emptyList()

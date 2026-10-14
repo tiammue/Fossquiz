@@ -15,6 +15,23 @@ fun formatUpdated(epochMillis: Long): String {
     }
 }
 
+fun formatSessionTime(epochMillis: Long): String {
+    val zdt = Instant.ofEpochMilli(epochMillis).atZone(ZoneId.systemDefault())
+    val date = zdt.toLocalDate()
+    val today = LocalDate.now()
+    val timeStr = zdt.format(DateTimeFormatter.ofPattern("h:mm a"))
+    return when (date) {
+        today -> "Today at $timeStr"
+        today.minusDays(1) -> "Yesterday at $timeStr"
+        else -> zdt.format(DateTimeFormatter.ofPattern("MMM d")) + " at $timeStr"
+    }
+}
+
+fun formatShortDate(epochMillis: Long): String {
+    val zdt = Instant.ofEpochMilli(epochMillis).atZone(ZoneId.systemDefault())
+    return zdt.format(DateTimeFormatter.ofPattern("M/d"))
+}
+
 fun formatDuration(millis: Long): String {
     val safe = millis.coerceAtLeast(0)
     val totalSeconds = (safe / 1000).toInt()
