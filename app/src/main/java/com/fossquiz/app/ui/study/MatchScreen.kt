@@ -5,14 +5,25 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -28,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -40,8 +52,6 @@ import com.fossquiz.app.ui.LoadingBox
 import com.fossquiz.app.ui.formatDuration
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
-
-private data class Tile(val key: String, val pairId: String, val label: String)
 
 @Composable
 fun MatchRoute(
@@ -63,6 +73,8 @@ fun MatchRoute(
             )
             else -> MatchGame(
                 cards = vm.cards,
+                languageAName = vm.languageAName,
+                languageBName = vm.languageBName,
                 best = vm.bestMatchMillis,
                 gameKey = game,
                 modifier = Modifier
@@ -80,6 +92,8 @@ fun MatchRoute(
 @Composable
 private fun MatchGame(
     cards: List<CardEntity>,
+    languageAName: String,
+    languageBName: String,
     best: Long,
     gameKey: Int,
     modifier: Modifier,
@@ -87,17 +101,31 @@ private fun MatchGame(
     onReplay: () -> Unit,
     onDone: () -> Unit,
 ) {
-    val rounds = remember(cards.map { it.id }, gameKey) { buildRounds(cards) }
+    // 5 cards per round so they fit comfortably on phone screens
+    val rounds = remember(cards.map { it.id }, gameKey) { cards.shuffled().chunked(5) }
     var roundIndex by remember(gameKey) { mutableIntStateOf(0) }
-    var matched by remember(gameKey) { mutableStateOf(setOf<String>()) }
-    var selected by remember(gameKey) { mutableStateOf<Tile?>(null) }
-    var wrong by remember(gameKey) { mutableStateOf<Pair<String, String>?>(null) }
+    val currentRoundCards = rounds.getOrNull(roundIndex) ?: emptyList()
+
+    // Left Column: Language A cards
+    var activeA by remember(roundIndex, gameKey) {
+        mutableStateOf(currentRoundCards.shuffled())
+    }
+    // Right Column: Language B cards (shuffled independently so positions don't align)
+    var activeB by remember(roundIndex, gameKey) {
+        mutableStateOf(shuffleWithoutIdenticalPositions(currentRoundCards))
+    }
+
+    var selectedA by remember(roundIndex, gameKey) { mutableStateOf<String?>(null) }
+    var selectedB by remember(roundIndex, gameKey) { mutableStateOf<String?>(null) }
+    var wrongPair by remember(roundIndex, gameKey) { mutableStateOf<Pair<String, String>?>(null) }
+
     var startedAt by remember(gameKey) { mutableLongStateOf(System.currentTimeMillis()) }
     var now by remember(gameKey) { mutableLongStateOf(startedAt) }
     var finishedAt by remember(gameKey) { mutableStateOf<Long?>(null) }
     var saved by remember(gameKey) { mutableStateOf(false) }
     var wasRecord by remember(gameKey) { mutableStateOf(false) }
     val elapsed = (finishedAt ?: now) - startedAt
+
     val finished = finishedAt != null || roundIndex >= rounds.size
 
     LaunchedEffect(gameKey, finished) {
@@ -107,13 +135,16 @@ private fun MatchGame(
             delay(100)
         }
     }
-    LaunchedEffect(wrong) {
-        if (wrong != null) {
-            delay(450)
-            wrong = null
-            selected = null
+
+    LaunchedEffect(wrongPair) {
+        if (wrongPair != null) {
+            delay(400)
+            wrongPair = null
+            selectedA = null
+            selectedB = null
         }
     }
+
     LaunchedEffect(finishedAt) {
         val doneAt = finishedAt ?: return@LaunchedEffect
         if (!saved) {
@@ -127,90 +158,286 @@ private fun MatchGame(
     if (finished) {
         Column(
             modifier = modifier.padding(8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+            verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text("Cleared", style = MaterialTheme.typography.headlineMedium, fontFamily = FontFamily.Serif)
-            Text("Time ${formatDuration(elapsed)}", style = MaterialTheme.typography.headlineSmall)
+            Text("Cleared! 🎉", style = MaterialTheme.typography.headlineMedium, fontFamily = FontFamily.Serif)
+            Text("Time: ${formatDuration(elapsed)}", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             Text(
                 when {
-                    wasRecord -> "New best time"
-                    best > 0 -> "Best ${formatDuration(best)}"
-                    else -> "Nice clear"
+                    wasRecord -> "🏆 New best time!"
+                    best > 0 -> "Personal best: ${formatDuration(best)}"
+                    else -> "Great work!"
                 },
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (wasRecord) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.titleMedium,
             )
-            Button(onClick = onReplay, modifier = Modifier.fillMaxWidth()) { Text("Play again") }
-            OutlinedButton(onClick = onDone, modifier = Modifier.fillMaxWidth()) { Text("Back to set") }
+            Spacer(Modifier.height(8.dp))
+            Button(
+                onClick = onReplay,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Icon(Icons.Filled.Refresh, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Play again")
+            }
+            OutlinedButton(onClick = onDone, modifier = Modifier.fillMaxWidth()) {
+                Text("Back to set")
+            }
         }
         return
     }
 
-    val round = rounds[roundIndex]
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(
-            "Round ${roundIndex + 1} of ${rounds.size} · ${formatDuration(elapsed)}",
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        if (best > 0) {
-            Text("Best ${formatDuration(best)}", style = MaterialTheme.typography.bodyMedium)
+    val totalPairs = cards.size
+    val remainingPairs = rounds.drop(roundIndex + 1).sumOf { it.size } + activeA.size
+    val completedPairs = totalPairs - remainingPairs
+    val progress = if (totalPairs > 0) completedPairs.toFloat() / totalPairs else 0f
+
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        // Top stats bar: Round, completed count, and timer
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            LinearProgressIndicator(
+                progress = { progress },
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Round ${roundIndex + 1} of ${rounds.size} • $completedPairs / $totalPairs",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = formatDuration(elapsed),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
         }
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(2),
-            modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(bottom = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+
+        // Column Headers: Language A on the left, Language B on the right
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            items(round, key = { it.key }) { tile ->
-                val gone = tile.pairId in matched
-                val isSelected = selected?.key == tile.key || wrong?.first == tile.key || wrong?.second == tile.key
-                val isWrong = wrong?.first == tile.key || wrong?.second == tile.key
-                if (gone) {
-                    Box(Modifier.height(104.dp))
-                } else {
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                modifier = Modifier.weight(1f),
+            ) {
+                Text(
+                    text = languageAName.ifBlank { "Language A" },
+                    modifier = Modifier.padding(vertical = 6.dp, horizontal = 8.dp),
+                    textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f),
+                modifier = Modifier.weight(1f),
+            ) {
+                Text(
+                    text = languageBName.ifBlank { "Language B" },
+                    modifier = Modifier.padding(vertical = 6.dp, horizontal = 8.dp),
+                    textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.secondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        // Two-column match layout: Language A on the left, Language B on the right
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            // LEFT COLUMN: Language A cards
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+                contentPadding = PaddingValues(bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                items(activeA, key = { it.id }) { card ->
+                    val isSelected = selectedA == card.id
+                    val isWrong = wrongPair?.first == card.id
+
                     Surface(
                         onClick = {
-                            if (wrong != null || tile.pairId in matched) return@Surface
-                            val first = selected
-                            if (first == null) {
-                                selected = tile
-                            } else if (first.key == tile.key) {
-                                selected = null
-                            } else if (first.pairId == tile.pairId) {
-                                val nextMatched = matched + tile.pairId
-                                matched = nextMatched
-                                selected = null
-                                val pairCount = round.map { it.pairId }.distinct().size
-                                if (nextMatched.size == pairCount) {
-                                    matched = emptySet()
-                                    val next = roundIndex + 1
-                                    if (next >= rounds.size) {
-                                        finishedAt = System.currentTimeMillis()
-                                        roundIndex = next
+                            if (wrongPair != null) return@Surface
+                            if (selectedA == card.id) {
+                                selectedA = null
+                            } else {
+                                selectedA = card.id
+                                val partnerId = selectedB
+                                if (partnerId != null) {
+                                    if (card.id == partnerId) {
+                                        // Match! Remove pair so rest move up and take its place
+                                        val nextA = activeA.filter { it.id != card.id }
+                                        val nextB = activeB.filter { it.id != card.id }
+                                        activeA = nextA
+                                        activeB = nextB
+                                        selectedA = null
+                                        selectedB = null
+                                        if (nextA.isEmpty()) {
+                                            val nextRound = roundIndex + 1
+                                            if (nextRound >= rounds.size) {
+                                                finishedAt = System.currentTimeMillis()
+                                            } else {
+                                                roundIndex = nextRound
+                                            }
+                                        }
                                     } else {
-                                        roundIndex = next
+                                        // Wrong match
+                                        wrongPair = card.id to partnerId
                                     }
                                 }
-                            } else {
-                                wrong = first.key to tile.key
                             }
                         },
-                        modifier = Modifier.height(104.dp),
-                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(76.dp)
+                            .animateItem(),
+                        shape = RoundedCornerShape(12.dp),
                         color = when {
                             isWrong -> MaterialTheme.colorScheme.errorContainer
                             isSelected -> MaterialTheme.colorScheme.primaryContainer
                             else -> MaterialTheme.colorScheme.surface
                         },
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                        border = BorderStroke(
+                            width = if (isSelected || isWrong) 2.dp else 1.dp,
+                            color = when {
+                                isWrong -> MaterialTheme.colorScheme.error
+                                isSelected -> MaterialTheme.colorScheme.primary
+                                else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                            },
+                        ),
+                        tonalElevation = if (isSelected) 4.dp else 1.dp,
                     ) {
-                        Box(Modifier.fillMaxSize().padding(10.dp), contentAlignment = Alignment.Center) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
                             Text(
-                                tile.label,
+                                text = card.languageA,
                                 textAlign = TextAlign.Center,
-                                maxLines = 4,
+                                maxLines = 3,
                                 overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.bodyLarge,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                color = when {
+                                    isWrong -> MaterialTheme.colorScheme.onErrorContainer
+                                    isSelected -> MaterialTheme.colorScheme.onPrimaryContainer
+                                    else -> MaterialTheme.colorScheme.onSurface
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+
+            // RIGHT COLUMN: Language B cards
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+                contentPadding = PaddingValues(bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                items(activeB, key = { it.id }) { card ->
+                    val isSelected = selectedB == card.id
+                    val isWrong = wrongPair?.second == card.id
+
+                    Surface(
+                        onClick = {
+                            if (wrongPair != null) return@Surface
+                            if (selectedB == card.id) {
+                                selectedB = null
+                            } else {
+                                selectedB = card.id
+                                val partnerId = selectedA
+                                if (partnerId != null) {
+                                    if (card.id == partnerId) {
+                                        // Match! Remove pair so rest move up and take its place
+                                        val nextA = activeA.filter { it.id != card.id }
+                                        val nextB = activeB.filter { it.id != card.id }
+                                        activeA = nextA
+                                        activeB = nextB
+                                        selectedA = null
+                                        selectedB = null
+                                        if (nextA.isEmpty()) {
+                                            val nextRound = roundIndex + 1
+                                            if (nextRound >= rounds.size) {
+                                                finishedAt = System.currentTimeMillis()
+                                            } else {
+                                                roundIndex = nextRound
+                                            }
+                                        }
+                                    } else {
+                                        // Wrong match
+                                        wrongPair = partnerId to card.id
+                                    }
+                                }
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(76.dp)
+                            .animateItem(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = when {
+                            isWrong -> MaterialTheme.colorScheme.errorContainer
+                            isSelected -> MaterialTheme.colorScheme.secondaryContainer
+                            else -> MaterialTheme.colorScheme.surface
+                        },
+                        border = BorderStroke(
+                            width = if (isSelected || isWrong) 2.dp else 1.dp,
+                            color = when {
+                                isWrong -> MaterialTheme.colorScheme.error
+                                isSelected -> MaterialTheme.colorScheme.secondary
+                                else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                            },
+                        ),
+                        tonalElevation = if (isSelected) 4.dp else 1.dp,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = card.languageB,
+                                textAlign = TextAlign.Center,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                color = when {
+                                    isWrong -> MaterialTheme.colorScheme.onErrorContainer
+                                    isSelected -> MaterialTheme.colorScheme.onSecondaryContainer
+                                    else -> MaterialTheme.colorScheme.onSurface
+                                },
                             )
                         }
                     }
@@ -220,13 +447,16 @@ private fun MatchGame(
     }
 }
 
-private fun buildRounds(cards: List<CardEntity>): List<List<Tile>> {
-    return cards.shuffled().chunked(6).map { group ->
-        group.flatMap { card ->
-            listOf(
-                Tile(key = "t-${card.id}", pairId = card.id, label = card.languageA),
-                Tile(key = "d-${card.id}", pairId = card.id, label = card.languageB),
-            )
-        }.shuffled()
+/**
+ * Shuffles items so that if list size > 1, no item shares the same index as the input list.
+ */
+private fun shuffleWithoutIdenticalPositions(cards: List<CardEntity>): List<CardEntity> {
+    if (cards.size <= 1) return cards
+    var shuffled = cards.shuffled()
+    var attempts = 0
+    while (attempts < 15 && shuffled.indices.any { shuffled[it].id == cards[it].id }) {
+        shuffled = cards.shuffled()
+        attempts++
     }
+    return shuffled
 }
