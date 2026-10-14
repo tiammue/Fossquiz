@@ -1,11 +1,14 @@
 package com.fossquiz.app.ui.study
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,9 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
@@ -57,7 +58,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
@@ -185,9 +188,12 @@ private fun FlashDeck(
     var isReversed by remember(setId, initialIds) { mutableStateOf(saved?.isReversed ?: false) }
     var isFinished by remember(setId, initialIds) { mutableStateOf(false) }
 
-    // Swipe gesture offset state
+    // Swipe gesture offset state (2D: X and Y)
     var dragOffsetX by remember { mutableFloatStateOf(0f) }
+    var dragOffsetY by remember { mutableFloatStateOf(0f) }
     val animatedOffsetX = remember { Animatable(0f) }
+    val animatedOffsetY = remember { Animatable(0f) }
+    var isHolding by remember { mutableStateOf(false) }
 
     val safeIndex = index.coerceIn(0, (order.size - 1).coerceAtLeast(0))
     val currentCardId = order.getOrNull(safeIndex)
@@ -218,6 +224,44 @@ private fun FlashDeck(
         }
     }
 
+    fun markWrong() {
+        if (card != null) {
+            val newIncorrect = incorrectIds + card.id
+            val newCorrect = correctIds - card.id
+            incorrectIds = newIncorrect
+            correctIds = newCorrect
+
+            if (safeIndex < order.lastIndex) {
+                val nextIdx = safeIndex + 1
+                index = nextIdx
+                flipped = false
+                persist(newIndex = nextIdx, newFlipped = false, newCorrect = newCorrect, newIncorrect = newIncorrect)
+            } else {
+                onLogSession("flashcards", newCorrect.size, order.size)
+                isFinished = true
+            }
+        }
+    }
+
+    fun markRight() {
+        if (card != null) {
+            val newCorrect = correctIds + card.id
+            val newIncorrect = incorrectIds - card.id
+            correctIds = newCorrect
+            incorrectIds = newIncorrect
+
+            if (safeIndex < order.lastIndex) {
+                val nextIdx = safeIndex + 1
+                index = nextIdx
+                flipped = false
+                persist(newIndex = nextIdx, newFlipped = false, newCorrect = newCorrect, newIncorrect = newIncorrect)
+            } else {
+                onLogSession("flashcards", newCorrect.size, order.size)
+                isFinished = true
+            }
+        }
+    }
+
     // Register swap action with app bar
     LaunchedEffect(isReversed, safeIndex, flipped, correctIds, incorrectIds, order) {
         onBindSwapAction {
@@ -227,7 +271,12 @@ private fun FlashDeck(
         }
     }
 
-    val rotation by animateFloatAsState(if (flipped) 180f else 0f, label = "flip")
+    val isCardFlipped = flipped || isHolding
+    val rotation by animateFloatAsState(
+        targetValue = if (isCardFlipped) 180f else 0f,
+        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+        label = "flip",
+    )
     val density = LocalDensity.current.density
 
     if (isFinished) {
@@ -258,15 +307,13 @@ private fun FlashDeck(
                 FlashcardProgressManager.clearProgress(context, setId)
             },
             onRestartMissed = {
-                if (incorrectIds.isNotEmpty()) {
-                    order = incorrectIds.toList()
-                    index = 0
-                    flipped = false
-                    correctIds = emptySet()
-                    incorrectIds = emptySet()
-                    isFinished = false
-                    FlashcardProgressManager.clearProgress(context, setId)
-                }
+                order = incorrectCards.map { it.id }
+                index = 0
+                flipped = false
+                correctIds = emptySet()
+                incorrectIds = emptySet()
+                isFinished = false
+                FlashcardProgressManager.clearProgress(context, setId)
             },
             onBack = onBack,
             modifier = modifier,
@@ -274,15 +321,30 @@ private fun FlashDeck(
         return
     }
 
-    val progress = ((safeIndex + 1).toFloat() / order.size.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+    val frontLang = if (!isReversed) languageAName.ifBlank { "Language A" } else languageBName.ifBlank { "Language B" }
+    val backLang = if (!isReversed) languageBName.ifBlank { "Language B" } else languageAName.ifBlank { "Language A" }
 
-    val frontLang = if (!isReversed) languageAName else languageBName
-    val backLang = if (!isReversed) languageBName else languageAName
+    // Live swipe displacement
+    val totalDragX = dragOffsetX + animatedOffsetX.value
+    val totalDragY = dragOffsetY + animatedOffsetY.value
+    val absDragX = kotlin.math.abs(totalDragX)
+    val absDragY = kotlin.math.abs(totalDragY)
+
+    // Swipe up or right -> Got it (pass)
+    val isSwipePass = (absDragX >= 35f || absDragY >= 35f) && (
+        (absDragX >= absDragY && totalDragX > 0) || (absDragY > absDragX && totalDragY < 0)
+    )
+    // Swipe down or left -> No (fail)
+    val isSwipeFail = (absDragX >= 35f || absDragY >= 35f) && (
+        (absDragX >= absDragY && totalDragX < 0) || (absDragY > absDragX && totalDragY > 0)
+    )
 
     Column(
         modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
+        // Overall Deck Progress Bar
+        val progress = if (order.isNotEmpty()) (safeIndex + 1).toFloat() / order.size else 0f
         LinearProgressIndicator(
             progress = { progress },
             modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
@@ -343,10 +405,10 @@ private fun FlashDeck(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    "Card ${safeIndex + 1} of ${order.size}",
+                    text = "${safeIndex + 1} / ${order.size}",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -433,121 +495,215 @@ private fun FlashDeck(
                     .height(300.dp)
                     .offset {
                         IntOffset(
-                            x = (dragOffsetX + animatedOffsetX.value).roundToInt(),
-                            y = 0,
+                            x = totalDragX.roundToInt(),
+                            y = totalDragY.roundToInt(),
                         )
                     }
                     .graphicsLayer {
                         rotationY = rotation
-                        val dragTotal = dragOffsetX + animatedOffsetX.value
-                        rotationZ = (dragTotal / 40f).coerceIn(-12f, 12f)
+                        rotationZ = (totalDragX / 30f).coerceIn(-15f, 15f)
                         cameraDistance = 12f * density
                     }
-                    .pointerInput(safeIndex, order.size) {
-                        detectHorizontalDragGestures(
-                            onDragEnd = {
-                                val threshold = 80.dp.toPx()
-                                if (dragOffsetX < -threshold && safeIndex < order.lastIndex) {
-                                    // Swipe left -> next card
-                                    scope.launch {
-                                        animatedOffsetX.animateTo(-400f, spring())
-                                        val nextIdx = safeIndex + 1
-                                        index = nextIdx
-                                        flipped = false
-                                        dragOffsetX = 0f
-                                        animatedOffsetX.snapTo(0f)
-                                        persist(newIndex = nextIdx, newFlipped = false)
-                                    }
-                                } else if (dragOffsetX > threshold && safeIndex > 0) {
-                                    // Swipe right -> previous card
-                                    scope.launch {
-                                        animatedOffsetX.animateTo(400f, spring())
-                                        val prevIdx = safeIndex - 1
-                                        index = prevIdx
-                                        flipped = false
-                                        dragOffsetX = 0f
-                                        animatedOffsetX.snapTo(0f)
-                                        persist(newIndex = prevIdx, newFlipped = false)
+                    .pointerInput(safeIndex, order.size, card?.id) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                            isHolding = true
+                            var dragX = 0f
+                            var dragY = 0f
+                            val pointerId = down.id
+
+                            while (true) {
+                                val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                                val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                                if (!change.pressed) {
+                                    break
+                                }
+                                val pan = change.positionChange()
+                                if (pan.x != 0f || pan.y != 0f) {
+                                    dragX += pan.x
+                                    dragY += pan.y
+                                    dragOffsetX = dragX
+                                    dragOffsetY = dragY
+                                    change.consume()
+                                }
+                            }
+
+                            // Pointer released or cancelled -> release to turn back over
+                            isHolding = false
+                            val threshold = 60.dp.toPx()
+                            val finalAbsX = kotlin.math.abs(dragX)
+                            val finalAbsY = kotlin.math.abs(dragY)
+
+                            if (finalAbsX >= threshold || finalAbsY >= threshold) {
+                                if (finalAbsX >= finalAbsY) {
+                                    if (dragX > 0) {
+                                        // Swiped Right -> Got it!
+                                        scope.launch {
+                                            animatedOffsetX.snapTo(dragX)
+                                            animatedOffsetY.snapTo(dragY)
+                                            dragOffsetX = 0f
+                                            dragOffsetY = 0f
+                                            animatedOffsetX.animateTo(700f, spring())
+                                            animatedOffsetX.snapTo(0f)
+                                            animatedOffsetY.snapTo(0f)
+                                            markRight()
+                                        }
+                                    } else {
+                                        // Swiped Left -> No!
+                                        scope.launch {
+                                            animatedOffsetX.snapTo(dragX)
+                                            animatedOffsetY.snapTo(dragY)
+                                            dragOffsetX = 0f
+                                            dragOffsetY = 0f
+                                            animatedOffsetX.animateTo(-700f, spring())
+                                            animatedOffsetX.snapTo(0f)
+                                            animatedOffsetY.snapTo(0f)
+                                            markWrong()
+                                        }
                                     }
                                 } else {
-                                    // Snap back
-                                    scope.launch {
-                                        dragOffsetX = 0f
-                                        animatedOffsetX.animateTo(0f, spring())
+                                    if (dragY < 0) {
+                                        // Swiped Up -> Got it!
+                                        scope.launch {
+                                            animatedOffsetX.snapTo(dragX)
+                                            animatedOffsetY.snapTo(dragY)
+                                            dragOffsetX = 0f
+                                            dragOffsetY = 0f
+                                            animatedOffsetY.animateTo(-700f, spring())
+                                            animatedOffsetX.snapTo(0f)
+                                            animatedOffsetY.snapTo(0f)
+                                            markRight()
+                                        }
+                                    } else {
+                                        // Swiped Down -> No!
+                                        scope.launch {
+                                            animatedOffsetX.snapTo(dragX)
+                                            animatedOffsetY.snapTo(dragY)
+                                            dragOffsetX = 0f
+                                            dragOffsetY = 0f
+                                            animatedOffsetY.animateTo(700f, spring())
+                                            animatedOffsetX.snapTo(0f)
+                                            animatedOffsetY.snapTo(0f)
+                                            markWrong()
+                                        }
                                     }
                                 }
-                            },
-                            onDragCancel = {
-                                dragOffsetX = 0f
-                            },
-                            onHorizontalDrag = { change, dragAmount ->
-                                change.consume()
-                                dragOffsetX += dragAmount
-                            },
-                        )
-                    }
-                    .clickable {
-                        // Only flip if not dragging
-                        if (kotlin.math.abs(dragOffsetX) < 10f) {
-                            val nextFlipped = !flipped
-                            flipped = nextFlipped
-                            persist(newFlipped = nextFlipped)
+                            } else {
+                                // Did not meet swipe threshold: release to turn back over and snap to center
+                                flipped = false
+                                scope.launch {
+                                    animatedOffsetX.snapTo(dragX)
+                                    animatedOffsetY.snapTo(dragY)
+                                    dragOffsetX = 0f
+                                    dragOffsetY = 0f
+                                    launch { animatedOffsetX.animateTo(0f, spring()) }
+                                    launch { animatedOffsetY.animateTo(0f, spring()) }
+                                }
+                            }
                         }
                     },
                 shape = MaterialTheme.shapes.large,
                 color = if (rotation <= 90f) MaterialTheme.colorScheme.surface else Color(0xFF1A3330),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                border = BorderStroke(
+                    width = if (isSwipePass || isSwipeFail) 2.dp else 1.dp,
+                    color = when {
+                        isSwipePass -> Color(0xFF4CAF50).copy(alpha = 0.85f)
+                        isSwipeFail -> MaterialTheme.colorScheme.error.copy(alpha = 0.85f)
+                        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                    },
+                ),
             ) {
                 val showFront = rotation <= 90f
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer { if (!showFront) rotationY = 180f }
-                        .verticalScroll(rememberScrollState())
-                        .padding(24.dp),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text(
-                        if (showFront) frontLang.uppercase() else backLang.uppercase(),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (showFront) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            Color(0xFFE7C7B4)
-                        },
-                    )
-
-                    val frontText = if (!isReversed) card?.languageA.orEmpty() else card?.languageB.orEmpty()
-                    val backText = if (!isReversed) card?.languageB.orEmpty() else card?.languageA.orEmpty()
-
-                    Text(
-                        text = if (card == null) "" else if (showFront) frontText else backText,
-                        modifier = Modifier.padding(top = 12.dp),
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontFamily = FontFamily.Serif,
-                        textAlign = TextAlign.Center,
-                        color = if (showFront) MaterialTheme.colorScheme.onSurface else Color(0xFFF6F1E7),
-                    )
-                    if (!showFront && !card?.notes.isNullOrBlank()) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { if (!showFront) rotationY = 180f }
+                            .padding(24.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
                         Text(
-                            text = card!!.notes,
-                            modifier = Modifier.padding(top = 14.dp),
-                            style = MaterialTheme.typography.bodyLarge,
+                            if (showFront) frontLang.uppercase() else backLang.uppercase(),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (showFront) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                Color(0xFFE7C7B4)
+                            },
+                        )
+
+                        val frontText = if (!isReversed) card?.languageA.orEmpty() else card?.languageB.orEmpty()
+                        val backText = if (!isReversed) card?.languageB.orEmpty() else card?.languageA.orEmpty()
+
+                        Text(
+                            text = if (card == null) "" else if (showFront) frontText else backText,
+                            modifier = Modifier.padding(top = 12.dp),
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontFamily = FontFamily.Serif,
                             textAlign = TextAlign.Center,
-                            color = Color(0xFFD5E4DE),
+                            color = if (showFront) MaterialTheme.colorScheme.onSurface else Color(0xFFF6F1E7),
+                        )
+                        if (!showFront && !card?.notes.isNullOrBlank()) {
+                            Text(
+                                text = card!!.notes,
+                                modifier = Modifier.padding(top = 14.dp),
+                                style = MaterialTheme.typography.bodyLarge,
+                                textAlign = TextAlign.Center,
+                                color = Color(0xFFD5E4DE),
+                            )
+                        }
+                        Text(
+                            text = "Hold down to flip • Release to turn back\nSwipe ↗ or Right: Got it • Swipe ↙ or Left: No",
+                            modifier = Modifier.padding(top = 18.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            textAlign = TextAlign.Center,
+                            color = if (showFront) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                Color(0xFFD5E4DE)
+                            },
                         )
                     }
-                    Text(
-                        if (flipped) "Tap to flip back • Swipe left/right" else "Tap to flip • Swipe left/right",
-                        modifier = Modifier.padding(top = 18.dp),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (showFront) {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        } else {
-                            Color(0xFFD5E4DE)
-                        },
-                    )
+
+                    // Visual feedback badges during swipe
+                    if (isSwipePass) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color(0xFF2E7D32).copy(alpha = 0.92f),
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(14.dp)
+                                .graphicsLayer { if (!showFront) rotationY = 180f },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(Icons.Filled.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("GOT IT", color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    } else if (isSwipeFail) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.error.copy(alpha = 0.92f),
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(14.dp)
+                                .graphicsLayer { if (!showFront) rotationY = 180f },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(Icons.Filled.Close, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("NO", color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -558,24 +714,7 @@ private fun FlashDeck(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Button(
-                onClick = {
-                    if (card != null) {
-                        val newIncorrect = incorrectIds + card.id
-                        val newCorrect = correctIds - card.id
-                        incorrectIds = newIncorrect
-                        correctIds = newCorrect
-
-                        if (safeIndex < order.lastIndex) {
-                            val nextIdx = safeIndex + 1
-                            index = nextIdx
-                            flipped = false
-                            persist(newIndex = nextIdx, newFlipped = false, newCorrect = newCorrect, newIncorrect = newIncorrect)
-                        } else {
-                            onLogSession("flashcards", newCorrect.size, order.size)
-                            isFinished = true
-                        }
-                    }
-                },
+                onClick = { markWrong() },
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.errorContainer,
                     contentColor = MaterialTheme.colorScheme.onErrorContainer,
@@ -590,24 +729,7 @@ private fun FlashDeck(
             }
 
             Button(
-                onClick = {
-                    if (card != null) {
-                        val newCorrect = correctIds + card.id
-                        val newIncorrect = incorrectIds - card.id
-                        correctIds = newCorrect
-                        incorrectIds = newIncorrect
-
-                        if (safeIndex < order.lastIndex) {
-                            val nextIdx = safeIndex + 1
-                            index = nextIdx
-                            flipped = false
-                            persist(newIndex = nextIdx, newFlipped = false, newCorrect = newCorrect, newIncorrect = newIncorrect)
-                        } else {
-                            onLogSession("flashcards", newCorrect.size, order.size)
-                            isFinished = true
-                        }
-                    }
-                },
+                onClick = { markRight() },
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.secondaryContainer,
                     contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
