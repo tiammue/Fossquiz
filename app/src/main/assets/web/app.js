@@ -262,9 +262,13 @@
   // --- API CALLS ---
   async function api(path, options = {}) {
     try {
+      const headers = { 'Accept': 'application/json', ...options.headers };
+      if (headers['Content-Type'] === 'application/json') {
+        headers['Content-Type'] = 'application/json; charset=UTF-8';
+      }
       const res = await fetch(path, {
-        headers: { 'Accept': 'application/json', ...options.headers },
         ...options,
+        headers,
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({ error: res.statusText }));
@@ -805,7 +809,7 @@
       el.matchBestTime.textContent = `${elapsedSec}s`;
       api(`/api/sets/${state.activeSet.id}/match-best`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json; charset=UTF-8' },
         body: JSON.stringify({ millis: elapsedMillis }),
       }).catch(() => {});
     } else {
@@ -1050,7 +1054,7 @@
       const fallback = el.importFallbackTitle.value.trim() || 'Imported vocabulary';
       const result = await api(`/api/import?title=${encodeURIComponent(fallback)}`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json; charset=UTF-8' },
         body: raw,
       });
 
@@ -1157,14 +1161,14 @@
       if (modalEditingSetId) {
         await api(`/api/sets/${modalEditingSetId}`, {
           method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json; charset=UTF-8' },
           body: JSON.stringify({ title, description, languageAName: langA, languageBName: langB, cards }),
         });
         showToast('Set updated successfully!');
       } else {
         const res = await api('/api/sets', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json; charset=UTF-8' },
           body: JSON.stringify({ title, description, languageAName: langA, languageBName: langB, cards }),
         });
         showToast('New set created on phone!');

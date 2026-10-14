@@ -387,6 +387,14 @@ class FossquizHttpServer(
     }
 
     private fun extractBody(session: IHTTPSession): String {
+        // NanoHTTPD defaults ContentType encoding to US-ASCII if charset is omitted,
+        // which corrupts non-ASCII characters (e.g. Spanish accents, German umlauts) into \uFFFD.
+        // Force UTF-8 encoding in session headers before parseBody is called.
+        val ct = session.headers["content-type"]
+        if (ct != null && !ct.contains("charset", ignoreCase = true)) {
+            (session.headers as? MutableMap<String, String>)?.put("content-type", "$ct; charset=UTF-8")
+        }
+
         val files = HashMap<String, String>()
         try {
             session.parseBody(files)
