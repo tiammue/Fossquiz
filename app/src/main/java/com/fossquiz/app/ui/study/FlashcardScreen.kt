@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -89,12 +90,21 @@ fun FlashcardRoute(
 ) {
     val vm = viewModel(key = "flash-$setId") { SessionViewModel(repository, setId) }
     var onSwapLanguageAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var onShuffleAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
     AppScaffold(
         title = vm.title.ifBlank { "Flashcards" },
         onBack = onBack,
         actions = {
             if (vm.ready && !vm.missing && vm.cards.isNotEmpty()) {
+                IconButton(
+                    onClick = { onShuffleAction?.invoke() },
+                ) {
+                    Icon(
+                        Icons.Filled.Shuffle,
+                        contentDescription = "Shuffle cards",
+                    )
+                }
                 IconButton(
                     onClick = { onSwapLanguageAction?.invoke() },
                 ) {
@@ -127,6 +137,7 @@ fun FlashcardRoute(
                 languageBName = vm.languageBName,
                 initialMissedOnly = initialMissedOnly,
                 onBindSwapAction = { action -> onSwapLanguageAction = action },
+                onBindShuffleAction = { action -> onShuffleAction = action },
                 onLogSession = { mode, correct, total ->
                     vm.logStudySession(mode, correct, total)
                 },
@@ -148,6 +159,7 @@ private fun FlashDeck(
     languageBName: String,
     initialMissedOnly: Boolean = false,
     onBindSwapAction: (() -> Unit) -> Unit,
+    onBindShuffleAction: (() -> Unit) -> Unit = {},
     onLogSession: (mode: String, correct: Int, total: Int) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
@@ -224,6 +236,22 @@ private fun FlashDeck(
         }
     }
 
+    val shuffleDeck: () -> Unit = {
+        val shuffled = order.shuffled()
+        order = shuffled
+        index = 0
+        flipped = false
+        correctIds = emptySet()
+        incorrectIds = emptySet()
+        persist(
+            newIndex = 0,
+            newFlipped = false,
+            newOrder = shuffled,
+            newCorrect = emptySet(),
+            newIncorrect = emptySet(),
+        )
+    }
+
     fun markWrong() {
         if (card != null) {
             val newIncorrect = incorrectIds + card.id
@@ -262,12 +290,15 @@ private fun FlashDeck(
         }
     }
 
-    // Register swap action with app bar
+    // Register swap and shuffle actions with app bar
     LaunchedEffect(isReversed, safeIndex, flipped, correctIds, incorrectIds, order) {
         onBindSwapAction {
             val nextRev = !isReversed
             isReversed = nextRev
             persist(newReversed = nextRev)
+        }
+        onBindShuffleAction {
+            shuffleDeck()
         }
     }
 
@@ -762,7 +793,7 @@ private fun FlashDeck(
             }
         }
 
-        // Bottom Navigation Controls: Prev, Next (Reset button removed)
+        // Bottom Navigation Controls: Prev, Shuffle, Next
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -780,6 +811,13 @@ private fun FlashDeck(
                 enabled = safeIndex > 0,
             ) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Previous card")
+            }
+
+            IconButton(
+                onClick = shuffleDeck,
+                enabled = order.size > 1,
+            ) {
+                Icon(Icons.Filled.Shuffle, contentDescription = "Shuffle cards")
             }
 
             IconButton(
