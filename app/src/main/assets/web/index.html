@@ -11,7 +11,7 @@
   <!-- Header / Nav -->
   <header class="app-header">
     <div class="header-inner">
-      <div class="logo-group">
+      <div class="logo-group" id="brand-home" style="cursor: pointer;">
         <svg class="app-logo" viewBox="0 0 108 108" width="32" height="32">
           <path fill="#1F6B4A" d="M40,34h42v46h-42z" />
           <path fill="#FFFBF5" d="M26,26h42v46h-42z" />
@@ -104,6 +104,20 @@
           </button>
           <button class="btn btn-ghost" id="btn-history-clear" style="color: var(--error);">Clear All</button>
         </div>
+      </div>
+
+      <!-- History Filters -->
+      <div class="search-bar-row" style="margin-bottom: 16px; gap: 12px;">
+        <select id="history-filter-set" class="input-sm" style="flex: 1; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg-surface); color: var(--text-main);">
+          <option value="">All Sets</option>
+        </select>
+        <select id="history-filter-mode" class="input-sm" style="padding: 8px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg-surface); color: var(--text-main);">
+          <option value="">All Modes</option>
+          <option value="flashcards">Flashcards</option>
+          <option value="test">Test / Quiz</option>
+          <option value="learn">Learn</option>
+          <option value="match">Match</option>
+        </select>
       </div>
 
       <!-- KPI Summary Cards -->
@@ -340,8 +354,9 @@
 
             <!-- Feedback -->
             <div id="quiz-feedback-box" class="quiz-feedback" style="display: none;">
-              <span id="quiz-feedback-icon">✓</span>
-              <span id="quiz-feedback-text">Correct!</span>
+              <strong id="quiz-feedback-title">Correct!</strong>
+              <div id="quiz-feedback-detail" style="margin-top: 4px;"></div>
+              <div id="quiz-feedback-notes" style="display: none; margin-top: 6px; font-size: 0.85rem; opacity: 0.85;"></div>
             </div>
           </div>
 
@@ -363,7 +378,8 @@
             <p id="quiz-score-summary">You answered 17 out of 20 questions correctly.</p>
           </div>
           <div class="quiz-results-actions">
-            <button class="btn btn-primary" id="btn-quiz-restart">Take Another Quiz</button>
+            <button class="btn btn-primary" id="btn-quiz-retry-missed" style="display: none;">Practice Missed Cards</button>
+            <button class="btn btn-secondary" id="btn-quiz-restart">Take Another Quiz</button>
           </div>
           <div class="quiz-breakdown">
             <h3>Question Review (Click "I was right" to override any score)</h3>
@@ -418,20 +434,21 @@
             <div id="learn-options-container" class="quiz-options-grid"></div>
 
             <div id="learn-feedback-box" class="quiz-feedback" style="display: none;">
-              <span id="learn-feedback-icon">✓</span>
-              <span id="learn-feedback-text">Correct!</span>
+              <strong id="learn-feedback-title">Correct!</strong>
+              <div id="learn-feedback-detail" style="margin-top: 4px;"></div>
+              <div id="learn-feedback-notes" style="display: none; margin-top: 6px; font-size: 0.85rem; opacity: 0.85;"></div>
             </div>
           </div>
 
           <div class="quiz-controls">
             <button class="btn btn-primary" id="btn-learn-next" style="display:none;">Next Card</button>
           </div>
+        </div>
 
-          <div id="learn-complete" class="quiz-box" style="display:none;">
-            <h2>🎓 All Cards Mastered!</h2>
-            <p>You have successfully practiced and mastered every card in this set.</p>
-            <button class="btn btn-primary" id="btn-learn-restart">Practice Again</button>
-          </div>
+        <div id="learn-complete" class="quiz-box" style="display:none;">
+          <h2>🎓 All Cards Mastered!</h2>
+          <p>You have successfully practiced and mastered every card in this set.</p>
+          <button class="btn btn-primary" id="btn-learn-restart">Practice Again</button>
         </div>
       </div>
 

@@ -1,6 +1,7 @@
 package com.fossquiz.app.server
 
 import android.content.res.AssetManager
+import com.fossquiz.app.BuildConfig
 import com.fossquiz.app.data.CardEntity
 import com.fossquiz.app.data.ImportedSet
 import com.fossquiz.app.data.StudyRepository
@@ -63,7 +64,7 @@ class FossquizHttpServer(
                         buildJsonObject {
                             put("status", "ok")
                             put("app", "Fossquiz")
-                            put("version", "1.0.0")
+                            put("version", BuildConfig.VERSION_NAME)
                         }.toString(),
                     )
                 method == Method.GET && uri == "/api/prompt" ->
@@ -73,6 +74,10 @@ class FossquizHttpServer(
                             put("prompt", VocabJson.LLM_PROMPT)
                         }.toString(),
                     )
+
+                // Difficult words & card result endpoints
+                method == Method.GET && uri == "/api/difficult" -> handleGetDifficult(session)
+                method == Method.POST && uri == "/api/card-result" -> handleRecordCardResult(session)
 
                 // History endpoints
                 method == Method.GET && uri == "/api/history" -> handleGetHistory(session)
@@ -101,8 +106,59 @@ class FossquizHttpServer(
         }
     }
 
+    private fun handleGetDifficult(session: IHTTPSession): Response {
+        val setId = session.parameters["setId"]?.firstOrNull()?.takeIf { it.isNotBlank() }
+        val items = runBlocking {
+            repository.getDifficultCards(setId?.let { setOf(it) })
+        }
+        val json = buildJsonArray {
+            for (item in items) {
+                add(
+                    buildJsonObject {
+                        put("cardId", item.card.id)
+                        put("setId", item.card.setId)
+                        put("setTitle", item.setTitle)
+                        put("languageA", item.card.languageA)
+                        put("languageB", item.card.languageB)
+                        put("notes", item.card.notes)
+                        put("failCount", item.stat.failCount)
+                        put("successCount", item.stat.successCount)
+                        put("consecutiveCorrect", item.stat.consecutiveCorrect)
+                    },
+                )
+            }
+        }.toString()
+        return jsonResponse(Response.Status.OK, json)
+    }
+
+    private fun handleRecordCardResult(session: IHTTPSession): Response {
+        val body = extractBody(session)
+        val root = try {
+            jsonParser.parseToJsonElement(body).jsonObject
+        } catch (_: Exception) {
+            return jsonResponse(Response.Status.BAD_REQUEST, """{"error":"Invalid JSON"}""")
+        }
+        val cardId = root["cardId"]?.jsonPrimitive?.content?.trim().orEmpty()
+        val setId = root["setId"]?.jsonPrimitive?.content?.trim().orEmpty()
+        val correct = root["correct"]?.jsonPrimitive?.content?.toBooleanStrictOrNull()
+            ?: return jsonResponse(Response.Status.BAD_REQUEST, """{"error":"Missing correct flag"}""")
+        if (cardId.isBlank() || setId.isBlank()) {
+            return jsonResponse(Response.Status.BAD_REQUEST, """{"error":"Missing cardId or setId"}""")
+        }
+        val stat = runBlocking { repository.recordCardResult(cardId, setId, correct) }
+        return jsonResponse(
+            Response.Status.OK,
+            buildJsonObject {
+                put("cardId", stat.cardId)
+                put("isDifficult", stat.isDifficult)
+                put("failCount", stat.failCount)
+                put("consecutiveCorrect", stat.consecutiveCorrect)
+            }.toString(),
+        )
+    }
+
     private fun handleGetHistory(session: IHTTPSession): Response {
-        val setId = session.parms["setId"]
+        val setId = session.parameters["setId"]?.firstOrNull()
         val list = runBlocking { repository.getAllSessions() }
             .filter { setId.isNullOrBlank() || it.setId == setId }
         val json = buildJsonArray {
@@ -155,7 +211,13 @@ class FossquizHttpServer(
             durationSeconds = duration,
         )
         runBlocking { repository.logSession(entity) }
-        return jsonResponse(Response.Status.OK, """{"status":"logged","id":"$id"}""")
+        return jsonResponse(
+            Response.Status.OK,
+            buildJsonObject {
+                put("status", "logged")
+                put("id", id)
+            }.toString(),
+        )
     }
 
     private fun handleDeleteHistoryItem(id: String): Response {
@@ -262,8 +324,9 @@ class FossquizHttpServer(
             return jsonResponse(Response.Status.BAD_REQUEST, """{"error":"No JSON content provided"}""")
         }
 
+        val fallbackTitle = session.parameters["title"]?.firstOrNull()?.trim().orEmpty().ifBlank { "Web import" }
         val parsed = try {
-            VocabJson.parse(body, "Web import")
+            VocabJson.parse(body, fallbackTitle)
         } catch (e: Exception) {
             return jsonResponse(
                 Response.Status.BAD_REQUEST,

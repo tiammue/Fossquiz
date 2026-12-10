@@ -43,15 +43,17 @@ fun buildQuestions(
     cards: List<CardEntity>,
     languageAName: String = "Language A",
     languageBName: String = "Language B",
+    cardLanguageNames: Map<String, Pair<String, String>> = emptyMap(),
 ): List<Question> {
     if (cards.isEmpty()) return emptyList()
     return cards.shuffled().mapIndexed { index, card ->
+        val (langA, langB) = cardLanguageNames[card.setId] ?: (languageAName to languageBName)
         val preferWritten = cards.size < 2 || index % 2 == 0
         if (preferWritten) {
-            writtenQuestion(cards, card, reverse = index % 4 == 2, languageAName, languageBName)
+            writtenQuestion(card, reverse = index % 4 == 2, langA, langB)
         } else {
-            choiceQuestion(cards, card, reverse = index % 4 == 3, languageAName, languageBName)
-                ?: writtenQuestion(cards, card, reverse = false, languageAName, languageBName)
+            choiceQuestion(cards, card, reverse = index % 4 == 3, langA, langB)
+                ?: writtenQuestion(card, reverse = false, langA, langB)
         }
     }
 }
@@ -61,22 +63,40 @@ fun buildTestQuestions(
     languageAName: String = "Language A",
     languageBName: String = "Language B",
     direction: TestDirection = TestDirection.A_TO_B,
+    cardLanguageNames: Map<String, Pair<String, String>> = emptyMap(),
 ): List<Question> {
     if (cards.isEmpty()) return emptyList()
     val isReverse = direction == TestDirection.B_TO_A
     return cards.shuffled().mapIndexed { index, card ->
+        val (langA, langB) = cardLanguageNames[card.setId] ?: (languageAName to languageBName)
         val preferWritten = cards.size < 2 || index % 2 == 0
         if (preferWritten) {
-            writtenQuestion(cards, card, reverse = isReverse, languageAName, languageBName)
+            writtenQuestion(card, reverse = isReverse, langA, langB)
         } else {
-            choiceQuestion(cards, card, reverse = isReverse, languageAName, languageBName)
-                ?: writtenQuestion(cards, card, reverse = isReverse, languageAName, languageBName)
+            choiceQuestion(cards, card, reverse = isReverse, langA, langB)
+                ?: writtenQuestion(card, reverse = isReverse, langA, langB)
         }
     }
 }
 
+/**
+ * Splits cards into match rounds of at most [maxPerRound] cards while avoiding
+ * degenerate 1-card final rounds whenever there are at least 2 cards total.
+ */
+fun <T> splitMatchRounds(items: List<T>, maxPerRound: Int = 5): List<List<T>> {
+    if (items.isEmpty()) return emptyList()
+    if (items.size <= maxPerRound) return listOf(items)
+    val chunks = items.chunked(maxPerRound).toMutableList()
+    if (chunks.size >= 2 && chunks.last().size == 1) {
+        val lastTwo = chunks[chunks.lastIndex - 1] + chunks.last()
+        val firstHalfSize = (lastTwo.size + 1) / 2
+        chunks[chunks.lastIndex - 1] = lastTwo.take(firstHalfSize)
+        chunks[chunks.lastIndex] = lastTwo.drop(firstHalfSize)
+    }
+    return chunks
+}
+
 private fun writtenQuestion(
-    cards: List<CardEntity>,
     card: CardEntity,
     reverse: Boolean,
     languageAName: String,

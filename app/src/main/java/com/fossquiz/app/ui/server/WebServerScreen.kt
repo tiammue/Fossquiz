@@ -1,6 +1,7 @@
 package com.fossquiz.app.ui.server
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -55,7 +56,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -77,12 +77,23 @@ fun WebServerRoute(
     val scope = rememberCoroutineScope()
 
     var portInput by remember { mutableStateOf(state.port.toString()) }
+    var portError by remember { mutableStateOf<String?>(null) }
     var detectedIps by remember { mutableStateOf(NetworkUtils.getLocalIpAddresses()) }
+
+    fun validatedPort(): Int? {
+        val parsed = portInput.toIntOrNull()
+        if (parsed == null || parsed !in 1024..65535) {
+            portError = "Choose a port between 1024 and 65535."
+            return null
+        }
+        portError = null
+        return parsed
+    }
 
     val notificationLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) {
-        val port = portInput.toIntOrNull() ?: NetworkUtils.DEFAULT_PORT
+        val port = validatedPort() ?: NetworkUtils.DEFAULT_PORT
         WebServerManager.start(context, port)
     }
 
@@ -142,7 +153,7 @@ fun WebServerRoute(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Surface(
                                 shape = CircleShape,
-                                color = if (state.isRunning) Color(0xFF1F6B4A) else MaterialTheme.colorScheme.outlineVariant,
+                                color = if (state.isRunning) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outlineVariant,
                                 modifier = Modifier.size(12.dp),
                             ) {}
                             Spacer(Modifier.width(8.dp))
@@ -150,7 +161,7 @@ fun WebServerRoute(
                                 if (state.isRunning) "Server is running" else "Server is stopped",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
-                                color = if (state.isRunning) Color(0xFF1F6B4A) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (state.isRunning) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
 
@@ -169,7 +180,7 @@ fun WebServerRoute(
                         } else {
                             Button(
                                 onClick = {
-                                    val port = portInput.toIntOrNull() ?: NetworkUtils.DEFAULT_PORT
+                                    val port = validatedPort() ?: return@Button
                                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                                         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
                                     ) {
@@ -230,7 +241,11 @@ fun WebServerRoute(
                                                 type = "text/plain"
                                                 putExtra(Intent.EXTRA_TEXT, primaryUrl)
                                             }
-                                            context.startActivity(Intent.createChooser(sendIntent, "Share Fossquiz Web URL"))
+                                            try {
+                                                context.startActivity(Intent.createChooser(sendIntent, "Share Fossquiz Web URL"))
+                                            } catch (_: ActivityNotFoundException) {
+                                                scope.launch { snackbar.showSnackbar("No app available to share URL.") }
+                                            }
                                         },
                                     ) {
                                         Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -260,7 +275,11 @@ fun WebServerRoute(
                         OutlinedButton(
                             onClick = {
                                 val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse(primaryUrl))
-                                context.startActivity(browserIntent)
+                                try {
+                                    context.startActivity(browserIntent)
+                                } catch (_: ActivityNotFoundException) {
+                                    scope.launch { snackbar.showSnackbar("No browser available on this device.") }
+                                }
                             },
                             modifier = Modifier.fillMaxWidth(),
                         ) {
@@ -272,9 +291,14 @@ fun WebServerRoute(
                         // Port configuration when stopped
                         OutlinedTextField(
                             value = portInput,
-                            onValueChange = { portInput = it.filter { ch -> ch.isDigit() }.take(5) },
+                            onValueChange = {
+                                portInput = it.filter { ch -> ch.isDigit() }.take(5)
+                                portError = null
+                            },
                             label = { Text("Server Port") },
                             placeholder = { Text("8765") },
+                            isError = portError != null,
+                            supportingText = portError?.let { msg -> { Text(msg) } },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             modifier = Modifier.fillMaxWidth(),

@@ -8,8 +8,13 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [StudySetEntity::class, CardEntity::class, StudySessionEntity::class],
-    version = 3,
+    entities = [
+        StudySetEntity::class,
+        CardEntity::class,
+        StudySessionEntity::class,
+        CardStatEntity::class,
+    ],
+    version = 4,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -72,13 +77,35 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS card_stats (
+                        cardId TEXT NOT NULL PRIMARY KEY,
+                        setId TEXT NOT NULL,
+                        failCount INTEGER NOT NULL,
+                        successCount INTEGER NOT NULL,
+                        consecutiveCorrect INTEGER NOT NULL,
+                        isDifficult INTEGER NOT NULL,
+                        lastFailedAt INTEGER NOT NULL,
+                        lastStudiedAt INTEGER NOT NULL,
+                        FOREIGN KEY(cardId) REFERENCES cards(id) ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_card_stats_setId ON card_stats(setId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_card_stats_isDifficult ON card_stats(isDifficult)")
+            }
+        }
+
         fun create(context: Context): AppDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
                 AppDatabase::class.java,
                 "fossquiz.db",
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .fallbackToDestructiveMigration()
                 .build()
         }

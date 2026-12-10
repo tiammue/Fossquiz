@@ -16,8 +16,7 @@ import com.fossquiz.app.ui.Routes
 import com.fossquiz.app.ui.theme.FossquizTheme
 
 class MainActivity : ComponentActivity() {
-    private var openWebServerOnStart: Boolean = false
-    private var targetRoute by mutableStateOf<String?>(null)
+    private var pendingRoute by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
@@ -31,8 +30,7 @@ class MainActivity : ComponentActivity() {
             ),
         )
         super.onCreate(savedInstanceState)
-        openWebServerOnStart = intent.getBooleanExtra(WebServerService.EXTRA_OPEN_WEB_SERVER, false)
-        targetRoute = intent.getStringExtra(EXTRA_DESTINATION)
+        handleIntent(intent)
 
         val app = application as FossquizApp
         setContent {
@@ -41,7 +39,8 @@ class MainActivity : ComponentActivity() {
                     repository = app.repository,
                     updateChecker = app.updateChecker,
                     startDestination = Routes.Home,
-                    openRoute = if (openWebServerOnStart) Routes.WebServer else targetRoute,
+                    openRoute = pendingRoute,
+                    onRouteConsumed = { pendingRoute = null },
                 )
             }
         }
@@ -50,9 +49,18 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        handleIntent(intent)
+    }
+
+    private fun handleIntent(intent: Intent?) {
+        if (intent == null) return
+        if (intent.getBooleanExtra(WebServerService.EXTRA_OPEN_WEB_SERVER, false)) {
+            pendingRoute = Routes.WebServer
+            return
+        }
         val dest = intent.getStringExtra(EXTRA_DESTINATION)
         if (!dest.isNullOrBlank()) {
-            targetRoute = dest
+            pendingRoute = dest
         }
     }
 

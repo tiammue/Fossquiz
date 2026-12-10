@@ -35,10 +35,21 @@ class StudyRepository(
 
     suspend fun getCards(setId: String): List<CardEntity> = dao.getCards(setId)
 
+    suspend fun getSetsByIds(ids: List<String>): List<LibrarySet> {
+        if (ids.isEmpty()) return emptyList()
+        val idOrder = ids.distinct()
+        val all = getAllSets().associateBy { it.set.id }
+        return idOrder.mapNotNull { all[it] }
+    }
+
     suspend fun save(set: StudySetEntity, cards: List<CardEntity>) {
         db.withTransaction {
             dao.upsertSet(set)
-            dao.deleteCardsForSet(set.id)
+            val existingIds = dao.getCards(set.id).map { it.id }.toSet()
+            val keepIds = cards.map { it.id }.toSet()
+            for (removedId in existingIds - keepIds) {
+                dao.deleteCardById(removedId)
+            }
             if (cards.isNotEmpty()) dao.upsertCards(cards)
         }
     }
@@ -49,6 +60,103 @@ class StudyRepository(
         db.withTransaction {
             dao.deleteCardsForSet(id)
             dao.deleteSetById(id)
+        }
+        FlashcardProgressManager.clearProgress(appContext, id)
+        FlashcardProgressManager.clearLastStudiedIfMatches(appContext, id)
+        StudyMistakesManager.clearSet(appContext, id)
+        StreakWidgetProvider.notifyStreakChanged(appContext)
+    }
+
+    // Difficult words & card stats methods
+    fun observeCardStatsForSet(setId: String): Flow<Map<String, CardStatEntity>> {
+        return combine(dao.observeCardStatsForSet(setId)) { (stats) ->
+            stats.associateBy { it.cardId }
+        }
+    }
+
+    fun observeDifficultCards(setId: String? = null): Flow<List<DifficultCardItem>> {
+        return combine(
+            dao.observeSets(),
+            dao.observeAllCards(),
+            dao.observeDifficultCardStats(),
+        ) { sets, cards, stats ->
+            val setMap = sets.associateBy { it.id }
+            val cardMap = cards.associateBy { it.id }
+            stats.mapNotNull { stat ->
+                if (setId != null && stat.setId != setId) return@mapNotNull null
+                val card = cardMap[stat.cardId] ?: return@mapNotNull null
+                val set = setMap[card.setId] ?: return@mapNotNull null
+                if (card.languageA.isBlank() || card.languageB.isBlank()) return@mapNotNull null
+                DifficultCardItem(
+                    card = card,
+                    stat = stat,
+                    setTitle = set.title,
+                    languageAName = set.languageAName.ifBlank { "Language A" },
+                    languageBName = set.languageBName.ifBlank { "Language B" },
+                )
+            }
+        }
+    }
+
+    suspend fun getDifficultCards(setIds: Set<String>? = null): List<DifficultCardItem> {
+        val all = observeDifficultCards(null).first()
+        return if (setIds.isNullOrEmpty()) all else all.filter { it.card.setId in setIds }
+    }
+
+    suspend fun recordCardResult(cardId: String, setId: String, correct: Boolean): CardStatEntity {
+        return db.withTransaction {
+            val existing = dao.getCardStat(cardId)
+            val updated = DifficultWordsPolicy.recordResult(
+                existing = existing,
+                cardId = cardId,
+                setId = setId,
+                correct = correct,
+            )
+            dao.upsertCardStat(updated)
+            updated
+        }
+    }
+
+    suspend fun recordBatchCardResults(results: List<Triple<String, String, Boolean>>) {
+        if (results.isEmpty()) return
+        val now = System.currentTimeMillis()
+        db.withTransaction {
+            val updatedList = mutableListOf<CardStatEntity>()
+            val cache = mutableMapOf<String, CardStatEntity?>()
+            for ((cardId, setId, correct) in results) {
+                val existing = if (cache.containsKey(cardId)) cache[cardId] else dao.getCardStat(cardId)
+                val updated = DifficultWordsPolicy.recordResult(
+                    existing = existing,
+                    cardId = cardId,
+                    setId = setId,
+                    correct = correct,
+                    now = now,
+                )
+                cache[cardId] = updated
+            }
+            updatedList.addAll(cache.values.filterNotNull())
+            if (updatedList.isNotEmpty()) dao.upsertCardStats(updatedList)
+        }
+    }
+
+    suspend fun setCardDifficult(cardId: String, setId: String, difficult: Boolean) {
+        db.withTransaction {
+            val existing = dao.getCardStat(cardId)
+            val updated = DifficultWordsPolicy.setManualDifficult(
+                existing = existing,
+                cardId = cardId,
+                setId = setId,
+                difficult = difficult,
+            )
+            dao.upsertCardStat(updated)
+        }
+    }
+
+    suspend fun clearDifficultWords(setId: String? = null) {
+        if (setId != null) {
+            dao.clearDifficultFlagsForSet(setId)
+        } else {
+            dao.clearAllDifficultFlags()
         }
     }
 

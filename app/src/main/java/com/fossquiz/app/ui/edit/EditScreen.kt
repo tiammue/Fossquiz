@@ -21,12 +21,14 @@ import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -126,6 +128,19 @@ class EditViewModel(
     fun updateDescription(value: String) = edit { it.copy(description = value) }
     fun updateLanguageAName(value: String) = edit { it.copy(languageAName = value) }
     fun updateLanguageBName(value: String) = edit { it.copy(languageBName = value) }
+
+    fun swapAllSides() = edit { state ->
+        state.copy(
+            languageAName = state.languageBName,
+            languageBName = state.languageAName,
+            cards = state.cards.map { card ->
+                card.copy(
+                    languageA = card.languageB,
+                    languageB = card.languageA,
+                )
+            },
+        )
+    }
 
     fun updateCard(
         id: String,
@@ -239,10 +254,17 @@ fun EditRoute(
     val state by vm.state.collectAsState()
     var discard by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
+    val snackbar = remember { SnackbarHostState() }
     var previousCount by remember { mutableIntStateOf(-1) }
 
     LaunchedEffect(state.saved) {
         if (state.saved) onSaved(vm.targetId)
+    }
+
+    LaunchedEffect(state.error) {
+        val msg = state.error ?: return@LaunchedEffect
+        snackbar.currentSnackbarData?.dismiss()
+        snackbar.showSnackbar(msg)
     }
 
     LaunchedEffect(state.loading, state.cards.size) {
@@ -260,6 +282,7 @@ fun EditRoute(
         onBack = {
             if (state.dirty && !state.missing) discard = true else onBack()
         },
+        snackbarHostState = snackbar,
         actions = {
             if (!state.missing) {
                 TextButton(onClick = vm::save, enabled = !state.saving && !state.loading) {
@@ -332,6 +355,10 @@ fun EditRoute(
                             label = { Text("Language A name") },
                             singleLine = true,
                             placeholder = { Text("Spanish") },
+                            keyboardOptions = KeyboardOptions(
+                                capitalization = KeyboardCapitalization.Words,
+                                imeAction = ImeAction.Next,
+                            ),
                         )
                         OutlinedTextField(
                             value = state.languageBName,
@@ -340,7 +367,20 @@ fun EditRoute(
                             label = { Text("Language B name") },
                             singleLine = true,
                             placeholder = { Text("English") },
+                            keyboardOptions = KeyboardOptions(
+                                capitalization = KeyboardCapitalization.Words,
+                                imeAction = ImeAction.Next,
+                            ),
                         )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        TextButton(onClick = vm::swapAllSides) {
+                            Icon(Icons.Filled.SwapHoriz, contentDescription = null)
+                            Text("Swap A \u2194 B on all cards", modifier = Modifier.padding(start = 6.dp))
+                        }
                     }
                     state.error?.let { message ->
                         Text(
@@ -350,11 +390,11 @@ fun EditRoute(
                         )
                     }
                     HorizontalDivider(
-                        modifier = Modifier.padding(top = 16.dp),
+                        modifier = Modifier.padding(top = 12.dp),
                         color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f),
                     )
                     Text(
-                        "Vocabulary",
+                        "Vocabulary (${state.cards.size})",
                         modifier = Modifier.padding(top = 8.dp),
                         style = MaterialTheme.typography.titleMedium,
                         fontFamily = FontFamily.Serif,

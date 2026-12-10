@@ -280,35 +280,65 @@ private fun HistoryContent(
                     }
                 }
 
-                // Mode Filter Chips
+                // Mode Filter Chips (scrollable so narrow screens never clip)
                 Text(
                     "Study Mode",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = selectedMode == null,
-                        onClick = { onSelectMode(null) },
-                        label = { Text("All") },
-                    )
-                    FilterChip(
-                        selected = selectedMode == "flashcards",
-                        onClick = { onSelectMode(if (selectedMode == "flashcards") null else "flashcards") },
-                        label = { Text("Flashcards") },
-                    )
-                    FilterChip(
-                        selected = selectedMode == "test",
-                        onClick = { onSelectMode(if (selectedMode == "test") null else "test") },
-                        label = { Text("Test") },
-                    )
-                    FilterChip(
-                        selected = selectedMode == "learn",
-                        onClick = { onSelectMode(if (selectedMode == "learn") null else "learn") },
-                        label = { Text("Learn") },
-                    )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item {
+                        FilterChip(
+                            selected = selectedMode == null,
+                            onClick = { onSelectMode(null) },
+                            label = { Text("All") },
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = selectedMode == "flashcards",
+                            onClick = { onSelectMode(if (selectedMode == "flashcards") null else "flashcards") },
+                            label = { Text("Flashcards") },
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = selectedMode == "learn",
+                            onClick = { onSelectMode(if (selectedMode == "learn") null else "learn") },
+                            label = { Text("Learn") },
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = selectedMode == "match",
+                            onClick = { onSelectMode(if (selectedMode == "match") null else "match") },
+                            label = { Text("Match") },
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = selectedMode == "test",
+                            onClick = { onSelectMode(if (selectedMode == "test") null else "test") },
+                            label = { Text("Test") },
+                        )
+                    }
                 }
             }
+        }
+
+        if (filteredSessions.isEmpty()) {
+            item {
+                EmptyMessage(
+                    title = "No matching sessions",
+                    body = "No study sessions match the active filter. Try another set or mode.",
+                    actionLabel = "Reset filters",
+                    onAction = {
+                        onSelectSet(null)
+                        onSelectMode(null)
+                    },
+                )
+            }
+            return@LazyColumn
         }
 
         // 2. Summary KPI Metric Cards
@@ -527,11 +557,11 @@ private fun ScoreTrendChart(
     sessions: List<StudySessionEntity>,
     modifier: Modifier = Modifier,
 ) {
-    var selectedIndex by remember { mutableIntStateOf(-1) }
+    var selectedIndex by remember(sessions) { mutableIntStateOf(-1) }
     val primaryColor = MaterialTheme.colorScheme.primary
     val secondaryColor = MaterialTheme.colorScheme.secondary
-    val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-    val textMutedColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val surfaceColor = MaterialTheme.colorScheme.surface
+    val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
 
     val scores = remember(sessions) { sessions.map { it.scorePercent } }
 
@@ -542,27 +572,29 @@ private fun ScoreTrendChart(
                 .pointerInput(sessions) {
                     detectTapGestures { offset ->
                         if (sessions.isEmpty()) return@detectTapGestures
-                        val w = size.width
-                        val stepX = w / (sessions.size - 1).coerceAtLeast(1)
-                        val idx = ((offset.x / stepX) + 0.5f).toInt().coerceIn(0, sessions.lastIndex)
+                        val padX = 10.dp.toPx()
+                        val plotW = (size.width - padX * 2).coerceAtLeast(1f)
+                        val stepX = plotW / (sessions.size - 1).coerceAtLeast(1)
+                        val idx = (((offset.x - padX) / stepX) + 0.5f).toInt().coerceIn(0, sessions.lastIndex)
                         selectedIndex = if (selectedIndex == idx) -1 else idx
                     }
                 },
         ) {
             val w = size.width
             val h = size.height
-            val padTop = 14.dp.toPx()
-            val padBottom = 22.dp.toPx()
-            val plotH = h - padTop - padBottom
+            val padX = 10.dp.toPx()
+            val padTop = 18.dp.toPx()
+            val padBottom = 18.dp.toPx()
+            val plotW = (w - padX * 2).coerceAtLeast(1f)
+            val plotH = (h - padTop - padBottom).coerceAtLeast(1f)
 
-            // 1. Draw horizontal reference grid lines: 100%, 75%, 50%, 25%, 0%
             val dashedEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f)
             listOf(0f, 0.25f, 0.5f, 0.75f, 1f).forEach { pct ->
                 val y = padTop + plotH * (1f - pct)
                 drawLine(
                     color = gridColor,
-                    start = Offset(0f, y),
-                    end = Offset(w, y),
+                    start = Offset(padX, y),
+                    end = Offset(w - padX, y),
                     strokeWidth = 1.dp.toPx(),
                     pathEffect = dashedEffect,
                 )
@@ -570,15 +602,14 @@ private fun ScoreTrendChart(
 
             if (scores.size < 2) return@Canvas
 
-            val stepX = w / (scores.size - 1).toFloat()
+            val stepX = plotW / (scores.size - 1).toFloat()
             val points = scores.mapIndexed { idx, score ->
                 val normScore = (score / 100f).coerceIn(0f, 1f)
-                val x = idx * stepX
+                val x = padX + idx * stepX
                 val y = padTop + plotH * (1f - normScore)
                 Offset(x, y)
             }
 
-            // 2. Draw gradient area under the line
             val fillPath = Path().apply {
                 moveTo(points.first().x, padTop + plotH)
                 points.forEach { lineTo(it.x, it.y) }
@@ -589,7 +620,7 @@ private fun ScoreTrendChart(
                 path = fillPath,
                 brush = Brush.verticalGradient(
                     colors = listOf(
-                        primaryColor.copy(alpha = 0.35f),
+                        primaryColor.copy(alpha = 0.32f),
                         primaryColor.copy(alpha = 0.02f),
                     ),
                     startY = padTop,
@@ -597,7 +628,6 @@ private fun ScoreTrendChart(
                 ),
             )
 
-            // 3. Draw trend line
             val strokePath = Path().apply {
                 moveTo(points.first().x, points.first().y)
                 for (i in 1 until points.size) {
@@ -613,11 +643,10 @@ private fun ScoreTrendChart(
                 style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round),
             )
 
-            // 4. Draw data points
             points.forEachIndexed { i, pt ->
                 val isSelected = i == selectedIndex
                 drawCircle(
-                    color = Color.White,
+                    color = surfaceColor,
                     radius = if (isSelected) 6.dp.toPx() else 4.dp.toPx(),
                     center = pt,
                 )
@@ -661,8 +690,8 @@ private fun RightWrongDonutChart(
     accuracy: Int,
     modifier: Modifier = Modifier,
 ) {
-    val correctColor = Color(0xFF1F6B4A) // Deep Green
-    val incorrectColor = Color(0xFFC24E26) // Terracotta Red
+    val correctColor = MaterialTheme.colorScheme.secondary
+    val incorrectColor = MaterialTheme.colorScheme.error
     val trackColor = MaterialTheme.colorScheme.surfaceVariant
 
     Row(
@@ -877,12 +906,19 @@ private fun SessionHistoryRow(
                         color = when (session.mode.lowercase()) {
                             "flashcards" -> MaterialTheme.colorScheme.tertiaryContainer
                             "test" -> MaterialTheme.colorScheme.primaryContainer
+                            "match" -> MaterialTheme.colorScheme.surfaceVariant
                             else -> MaterialTheme.colorScheme.secondaryContainer
                         },
                     ) {
                         Text(
                             text = session.mode.replaceFirstChar { it.uppercase() },
                             style = MaterialTheme.typography.labelSmall,
+                            color = when (session.mode.lowercase()) {
+                                "flashcards" -> MaterialTheme.colorScheme.onTertiaryContainer
+                                "test" -> MaterialTheme.colorScheme.onPrimaryContainer
+                                "match" -> MaterialTheme.colorScheme.onSurfaceVariant
+                                else -> MaterialTheme.colorScheme.onSecondaryContainer
+                            },
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                             fontWeight = FontWeight.Bold,
                         )

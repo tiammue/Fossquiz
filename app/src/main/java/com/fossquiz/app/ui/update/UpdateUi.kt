@@ -15,7 +15,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -46,7 +45,6 @@ fun UpdateSection(
     var showTokenDialog by remember { mutableStateOf(false) }
     var tokenDraft by remember { mutableStateOf(checker.savedToken()) }
     var pendingInstall by remember { mutableStateOf<AvailableUpdate?>(null) }
-    var downloadProgress by remember { mutableFloatStateOf(0f) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
@@ -54,7 +52,7 @@ fun UpdateSection(
         val update = pendingInstall
         pendingInstall = null
         if (update != null && checker.canRequestPackageInstalls()) {
-            scope.launch { downloadAndInstall(checker, update) { state = it; downloadProgress = (it as? UpdateUiState.Downloading)?.progress ?: downloadProgress } }
+            scope.launch { downloadAndInstall(checker, update) { state = it } }
         } else if (update != null) {
             state = UpdateUiState.Error("Install permission is still off. Enable it, then try again.")
         }
@@ -89,7 +87,6 @@ fun UpdateSection(
                             scope.launch {
                                 downloadAndInstall(checker, current.update) {
                                     state = it
-                                    if (it is UpdateUiState.Downloading) downloadProgress = it.progress
                                 }
                             }
                         }

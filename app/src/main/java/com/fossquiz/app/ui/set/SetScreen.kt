@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,33 +22,42 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ShowChart
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Quiz
+import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.School
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Style
+import androidx.compose.material.icons.outlined.LocalFireDepartment
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -59,11 +67,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.fossquiz.app.data.CardEntity
+import com.fossquiz.app.data.CardStatEntity
 import com.fossquiz.app.data.FlashcardProgressManager
 import com.fossquiz.app.data.StudyMistakesManager
 import com.fossquiz.app.data.StudyRepository
@@ -88,6 +101,7 @@ data class SetDetails(
     val set: StudySetEntity?,
     val cards: List<CardEntity>,
     val history: List<StudySessionEntity>,
+    val stats: Map<String, CardStatEntity>,
     val loaded: Boolean,
 )
 
@@ -99,9 +113,20 @@ class SetViewModel(
         repository.observeSet(setId),
         repository.observeCards(setId),
         repository.observeHistory(setId),
-    ) { set, cards, history ->
-        SetDetails(set = set, cards = cards, history = history, loaded = true)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SetDetails(null, emptyList(), emptyList(), false))
+        repository.observeCardStatsForSet(setId),
+    ) { set, cards, history, stats ->
+        SetDetails(set = set, cards = cards, history = history, stats = stats, loaded = true)
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5_000),
+        SetDetails(null, emptyList(), emptyList(), emptyMap(), false),
+    )
+
+    fun toggleDifficult(card: CardEntity, currentlyDifficult: Boolean) {
+        viewModelScope.launch {
+            repository.setCardDifficult(card.id, card.setId, !currentlyDifficult)
+        }
+    }
 
     fun delete(onDeleted: () -> Unit, onError: () -> Unit) {
         viewModelScope.launch {
@@ -123,6 +148,7 @@ fun SetRoute(
     onEdit: () -> Unit,
     onFlashcards: () -> Unit,
     onFlashcardsMissed: () -> Unit = onFlashcards,
+    onDifficultWords: () -> Unit = {},
     onLearn: () -> Unit,
     onMatch: () -> Unit,
     onTest: () -> Unit,
@@ -221,11 +247,23 @@ fun SetRoute(
             set = set,
             cards = cards,
             history = details.history,
+            stats = details.stats,
             playable = playable,
             onEdit = onEdit,
             onHistory = onHistory,
             onFlashcards = onFlashcards,
             onFlashcardsMissed = onFlashcardsMissed,
+            onDifficultWords = onDifficultWords,
+            onToggleDifficult = { card, isDifficult ->
+                vm.toggleDifficult(card, isDifficult)
+                scope.launch {
+                    snackbar.currentSnackbarData?.dismiss()
+                    snackbar.showSnackbar(
+                        if (!isDifficult) "Added \u201c${card.languageA}\u201d to Difficult Words"
+                        else "Removed \u201c${card.languageA}\u201d from Difficult Words",
+                    )
+                }
+            },
             onLearn = onLearn,
             onMatch = onMatch,
             onTest = onTest,
@@ -258,26 +296,64 @@ private fun SetBody(
     set: StudySetEntity,
     cards: List<CardEntity>,
     history: List<StudySessionEntity>,
+    stats: Map<String, CardStatEntity>,
     playable: Int,
     onEdit: () -> Unit,
     onHistory: () -> Unit,
     onFlashcards: () -> Unit,
     onFlashcardsMissed: () -> Unit,
+    onDifficultWords: () -> Unit,
+    onToggleDifficult: (CardEntity, Boolean) -> Unit,
     onLearn: () -> Unit,
     onMatch: () -> Unit,
     onTest: () -> Unit,
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var resumeTick by remember { mutableIntStateOf(0) }
+
+    // Refresh SharedPreferences-backed progress whenever returning from study screens
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                resumeTick++
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     val cardIds = remember(cards) { cards.map { it.id } }
     val validCardIds = remember(cards) { cards.map { it.id }.toSet() }
 
-    val activeFlashcardProgress = remember(set.id, cardIds) {
+    val activeFlashcardProgress = remember(set.id, cardIds, resumeTick) {
         FlashcardProgressManager.loadProgress(context, set.id, cardIds)
     }
 
-    // Words you said no to at least once in the last 2 runs
-    val missedInLast2Runs = remember(set.id, validCardIds) {
+    val missedInLast2Runs = remember(set.id, validCardIds, resumeTick) {
         StudyMistakesManager.getMistakesInLastRuns(context, set.id, 2, validCardIds)
+    }
+
+    val difficultCount = remember(cards, stats) {
+        cards.count { stats[it.id]?.isDifficult == true }
+    }
+
+    var vocabQuery by remember(set.id) { mutableStateOf("") }
+    var filterDifficultOnly by remember(set.id) { mutableStateOf(false) }
+    var confirmResetProgress by remember { mutableStateOf(false) }
+
+    val effectiveFilterDifficult = filterDifficultOnly && difficultCount > 0
+    val filteredCards = remember(cards, stats, vocabQuery, effectiveFilterDifficult) {
+        val needle = vocabQuery.trim()
+        cards.filter { card ->
+            (!effectiveFilterDifficult || stats[card.id]?.isDifficult == true) &&
+                (
+                    needle.isEmpty() ||
+                        card.languageA.contains(needle, ignoreCase = true) ||
+                        card.languageB.contains(needle, ignoreCase = true) ||
+                        card.notes.contains(needle, ignoreCase = true)
+                    )
+        }
     }
 
     val canStudy = playable > 0
@@ -315,28 +391,39 @@ private fun SetBody(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Button(onClick = onEdit, modifier = Modifier.weight(1f)) {
-                    Icon(Icons.Filled.Edit, contentDescription = null)
-                    Text("Edit vocabulary", modifier = Modifier.padding(start = 8.dp))
+                    Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Text(
+                        "Edit",
+                        modifier = Modifier.padding(start = 6.dp),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
                 OutlinedButton(onClick = onHistory, modifier = Modifier.weight(1f)) {
-                    Icon(Icons.AutoMirrored.Filled.ShowChart, contentDescription = null)
-                    Text("History & Stats", modifier = Modifier.padding(start = 8.dp))
+                    Icon(Icons.AutoMirrored.Filled.ShowChart, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Text(
+                        "History",
+                        modifier = Modifier.padding(start = 6.dp),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }
 
-        // VIEW PROGRESS WITHOUT STARTING A SESSION
+        // In-progress flashcards resume banner
         if (activeFlashcardProgress != null && (activeFlashcardProgress.index > 0 || activeFlashcardProgress.correctIds.isNotEmpty() || activeFlashcardProgress.incorrectIds.isNotEmpty())) {
             val totalInDeck = activeFlashcardProgress.order.size
+            val answered = activeFlashcardProgress.correctIds.size + activeFlashcardProgress.incorrectIds.size
             val currentPos = (activeFlashcardProgress.index + 1).coerceAtMost(totalInDeck)
-            val pct = if (totalInDeck > 0) (currentPos * 100) / totalInDeck else 0
+            val pct = if (totalInDeck > 0) ((answered.coerceAtLeast(activeFlashcardProgress.index) * 100) / totalInDeck).coerceIn(0, 100) else 0
 
             item {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f),
                     ),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
                 ) {
@@ -347,7 +434,7 @@ private fun SetBody(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                "⚡ Flashcards In Progress",
+                                "Flashcards In Progress",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.primary,
@@ -360,7 +447,7 @@ private fun SetBody(
                         }
 
                         LinearProgressIndicator(
-                            progress = { currentPos.toFloat() / totalInDeck.toFloat().coerceAtLeast(1f) },
+                            progress = { (answered.coerceAtLeast(activeFlashcardProgress.index).toFloat() / totalInDeck.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f) },
                             modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp),
                             color = MaterialTheme.colorScheme.primary,
                         )
@@ -373,37 +460,50 @@ private fun SetBody(
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Surface(
                                     shape = RoundedCornerShape(6.dp),
-                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
                                 ) {
                                     Text(
-                                        "✓ ${activeFlashcardProgress.correctIds.size} right",
+                                        "\u2713 ${activeFlashcardProgress.correctIds.size} right",
                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.secondary,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
                                         fontWeight = FontWeight.Bold,
                                     )
                                 }
                                 Surface(
                                     shape = RoundedCornerShape(6.dp),
-                                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
+                                    color = MaterialTheme.colorScheme.errorContainer,
                                 ) {
                                     Text(
-                                        "✗ ${activeFlashcardProgress.incorrectIds.size} wrong",
+                                        "\u2717 ${activeFlashcardProgress.incorrectIds.size} wrong",
                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.error,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
                                         fontWeight = FontWeight.Bold,
                                     )
                                 }
                             }
 
-                            Button(
-                                onClick = onFlashcards,
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                            ) {
-                                Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Resume", style = MaterialTheme.typography.labelMedium)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                IconButton(
+                                    onClick = { confirmResetProgress = true },
+                                    modifier = Modifier.size(36.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Filled.RestartAlt,
+                                        contentDescription = "Reset flashcard progress",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                                Button(
+                                    onClick = onFlashcards,
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                                ) {
+                                    Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Resume", style = MaterialTheme.typography.labelMedium)
+                                }
                             }
                         }
                     }
@@ -411,14 +511,14 @@ private fun SetBody(
             }
         }
 
-        // OPTION: PRACTICE WORDS YOU SAID NO TO IN THE LAST 2 RUNS
-        if (missedInLast2Runs.isNotEmpty()) {
+        // Dedicated Difficult Words practice card for this set
+        if (difficultCount > 0) {
             item {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f),
+                        containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
                     ),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.3f)),
                 ) {
@@ -430,16 +530,75 @@ private fun SetBody(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    Icons.Filled.LocalFireDepartment,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    "Difficult Words",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                )
+                            }
                             Text(
-                                "Practice Missed Words",
+                                if (difficultCount == 1) {
+                                    "1 word you missed often in this set"
+                                } else {
+                                    "$difficultCount words you missed often in this set"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f),
+                            )
+                        }
+                        Button(
+                            onClick = onDifficultWords,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.error,
+                                contentColor = MaterialTheme.colorScheme.onError,
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        ) {
+                            Text("Practice ($difficultCount)", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+            }
+        } else if (missedInLast2Runs.isNotEmpty()) {
+            // Fallback quick review of recent misses even before a word hits 2+ fails
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f),
+                    ),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.25f)),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                "Review Recent Misses",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.error,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
                             )
                             Text(
-                                "${missedInLast2Runs.size} words you said no to in the last 2 runs",
+                                "${missedInLast2Runs.size} ${if (missedInLast2Runs.size == 1) "word" else "words"} missed in recent runs",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f),
                             )
                         }
                         Button(
@@ -461,7 +620,7 @@ private fun SetBody(
             val latest = history.first()
             item {
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
@@ -470,7 +629,7 @@ private fun SetBody(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 "Last practice: ${latest.mode.replaceFirstChar { it.uppercase() }}",
                                 style = MaterialTheme.typography.bodyMedium,
@@ -541,10 +700,45 @@ private fun SetBody(
                 fontFamily = FontFamily.Serif,
             )
             Text(
-                "$labelA \u00b7 $labelB \u00b7 Notes",
+                "$labelA \u00b7 $labelB \u00b7 Notes (tap flame to flag difficult)",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (cards.size >= 6) {
+                OutlinedTextField(
+                    value = vocabQuery,
+                    onValueChange = { vocabQuery = it },
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    singleLine = true,
+                    placeholder = { Text("Filter cards in this set") },
+                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (vocabQuery.isNotEmpty()) {
+                            IconButton(onClick = { vocabQuery = "" }) {
+                                Icon(Icons.Filled.Clear, contentDescription = "Clear filter")
+                            }
+                        }
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                )
+            }
+            if (difficultCount > 0) {
+                Row(
+                    modifier = Modifier.padding(top = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilterChip(
+                        selected = !effectiveFilterDifficult,
+                        onClick = { filterDifficultOnly = false },
+                        label = { Text("All (${cards.size})") },
+                    )
+                    FilterChip(
+                        selected = effectiveFilterDifficult,
+                        onClick = { filterDifficultOnly = !filterDifficultOnly },
+                        label = { Text("Difficult ($difficultCount)") },
+                    )
+                }
+            }
         }
         if (cards.isEmpty()) {
             item {
@@ -554,27 +748,75 @@ private fun SetBody(
                     modifier = Modifier.padding(vertical = 16.dp),
                 )
             }
+        } else if (filteredCards.isEmpty()) {
+            item {
+                Text(
+                    "No cards match that filter.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 16.dp),
+                )
+            }
         } else {
-            items(cards, key = { it.id }) { card ->
+            items(filteredCards, key = { it.id }) { card ->
+                val stat = stats[card.id]
+                val isDifficult = stat?.isDifficult == true
                 Surface(
                     shape = MaterialTheme.shapes.medium,
                     color = MaterialTheme.colorScheme.surface,
+                    border = if (isDifficult) {
+                        BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f))
+                    } else {
+                        null
+                    },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        modifier = Modifier.padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        VocabRow(
-                            languageA = card.languageA,
-                            languageB = card.languageB,
-                            notes = card.notes,
-                            modifier = Modifier.weight(1f),
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            VocabRow(
+                                languageA = card.languageA,
+                                languageB = card.languageB,
+                                notes = card.notes,
+                            )
+                            if (stat != null && stat.failCount > 0) {
+                                Text(
+                                    text = "Missed ${stat.failCount}\u00d7" +
+                                        if (isDifficult) " \u00b7 In Difficult Words" else "",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isDifficult) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(bottom = 6.dp),
+                                )
+                            }
+                        }
+                        IconButton(onClick = { onToggleDifficult(card, isDifficult) }) {
+                            Icon(
+                                imageVector = if (isDifficult) Icons.Filled.LocalFireDepartment else Icons.Outlined.LocalFireDepartment,
+                                contentDescription = if (isDifficult) "Remove from difficult words" else "Add to difficult words",
+                                tint = if (isDifficult) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
                     }
                 }
             }
         }
+    }
+
+    if (confirmResetProgress) {
+        ConfirmDialog(
+            title = "Restart flashcards?",
+            body = "This clears your saved mid-deck position for \u201c${set.title}\u201d so you start from card 1 next time.",
+            confirmLabel = "Restart",
+            destructive = false,
+            onConfirm = {
+                confirmResetProgress = false
+                FlashcardProgressManager.clearProgress(context, set.id)
+                resumeTick++
+            },
+            onDismiss = { confirmResetProgress = false },
+        )
     }
 }
 

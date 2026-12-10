@@ -15,6 +15,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.fossquiz.app.data.StudyRepository
+import com.fossquiz.app.ui.difficult.DifficultWordsRoute
 import com.fossquiz.app.ui.edit.EditRoute
 import com.fossquiz.app.ui.history.HistoryRoute
 import com.fossquiz.app.ui.home.HomeRoute
@@ -24,6 +25,7 @@ import com.fossquiz.app.ui.set.SetRoute
 import com.fossquiz.app.ui.study.FlashcardRoute
 import com.fossquiz.app.ui.study.LearnRoute
 import com.fossquiz.app.ui.study.MatchRoute
+import com.fossquiz.app.ui.study.StudySource
 import com.fossquiz.app.ui.study.TestRoute
 import com.fossquiz.app.update.UpdateChecker
 
@@ -39,6 +41,10 @@ object Routes {
     fun match(id: String) = "match/$id"
     fun test(id: String) = "test/$id"
     fun history(setId: String? = null) = if (setId != null) "history?setId=$setId" else "history"
+    fun difficult(setId: String? = null) = if (setId != null) "difficult?setId=$setId" else "difficult"
+    fun studyMulti(mode: String, setIds: List<String>) = "study_multi/$mode/${setIds.joinToString(",")}"
+    fun studyDifficult(mode: String, setId: String? = null) =
+        if (setId != null) "study_difficult/$mode?setId=$setId" else "study_difficult/$mode"
 }
 
 private fun NavHostController.openSet(id: String, popImport: Boolean = false) {
@@ -56,6 +62,7 @@ fun FossquizNav(
     updateChecker: UpdateChecker,
     startDestination: String = Routes.Home,
     openRoute: String? = null,
+    onRouteConsumed: () -> Unit = {},
 ) {
     val nav = rememberNavController()
 
@@ -64,6 +71,7 @@ fun FossquizNav(
             nav.navigate(openRoute) {
                 launchSingleTop = true
             }
+            onRouteConsumed()
         }
     }
 
@@ -96,6 +104,27 @@ fun FossquizNav(
                                 launchSingleTop = true
                             }
                         },
+                        onDifficultWords = {
+                            nav.navigate(Routes.difficult(null)) {
+                                launchSingleTop = true
+                            }
+                        },
+                        onStudyMulti = { mode, setIds ->
+                            if (setIds.size == 1) {
+                                val id = setIds.first()
+                                val route = when (mode) {
+                                    "flash" -> Routes.flash(id)
+                                    "learn" -> Routes.learn(id)
+                                    "match" -> Routes.match(id)
+                                    else -> Routes.test(id)
+                                }
+                                nav.navigate(route) { launchSingleTop = true }
+                            } else if (setIds.size > 1) {
+                                nav.navigate(Routes.studyMulti(mode, setIds)) {
+                                    launchSingleTop = true
+                                }
+                            }
+                        },
                     )
                 }
                 composable(Routes.Import) {
@@ -123,6 +152,35 @@ fun FossquizNav(
                     )
                 }
                 composable(
+                    route = "difficult?setId={setId}",
+                    arguments = listOf(
+                        navArgument("setId") {
+                            type = NavType.StringType
+                            nullable = true
+                            defaultValue = null
+                        },
+                    ),
+                ) { entry ->
+                    val setId = entry.arguments?.getString("setId")
+                    DifficultWordsRoute(
+                        repository = repository,
+                        initialSetId = setId,
+                        onBack = { nav.popBackStack() },
+                        onFlashcards = { filterId ->
+                            nav.navigate(Routes.studyDifficult("flash", filterId)) { launchSingleTop = true }
+                        },
+                        onLearn = { filterId ->
+                            nav.navigate(Routes.studyDifficult("learn", filterId)) { launchSingleTop = true }
+                        },
+                        onMatch = { filterId ->
+                            nav.navigate(Routes.studyDifficult("match", filterId)) { launchSingleTop = true }
+                        },
+                        onTest = { filterId ->
+                            nav.navigate(Routes.studyDifficult("test", filterId)) { launchSingleTop = true }
+                        },
+                    )
+                }
+                composable(
                     route = "history?setId={setId}",
                     arguments = listOf(
                         navArgument("setId") {
@@ -136,15 +194,6 @@ fun FossquizNav(
                     HistoryRoute(
                         repository = repository,
                         initialSetId = setId,
-                        onBack = { nav.popBackStack() },
-                    )
-                }
-                composable(
-                    route = "history",
-                ) {
-                    HistoryRoute(
-                        repository = repository,
-                        initialSetId = null,
                         onBack = { nav.popBackStack() },
                     )
                 }
@@ -190,6 +239,9 @@ fun FossquizNav(
                         onFlashcardsMissed = {
                             nav.navigate(Routes.flash(setId, missed = true)) { launchSingleTop = true }
                         },
+                        onDifficultWords = {
+                            nav.navigate(Routes.difficult(setId)) { launchSingleTop = true }
+                        },
                         onLearn = {
                             nav.navigate(Routes.learn(setId)) { launchSingleTop = true }
                         },
@@ -214,21 +266,11 @@ fun FossquizNav(
                         },
                     ),
                 ) { entry ->
+                    val setId = entry.arguments?.getString("setId").orEmpty()
                     FlashcardRoute(
                         repository = repository,
-                        setId = entry.arguments?.getString("setId").orEmpty(),
+                        source = StudySource.SingleSet(setId),
                         initialMissedOnly = entry.arguments?.getBoolean("missed") ?: false,
-                        onBack = { nav.popBackStack() },
-                    )
-                }
-                composable(
-                    route = "flash/{setId}",
-                    arguments = listOf(navArgument("setId") { type = NavType.StringType }),
-                ) { entry ->
-                    FlashcardRoute(
-                        repository = repository,
-                        setId = entry.arguments?.getString("setId").orEmpty(),
-                        initialMissedOnly = false,
                         onBack = { nav.popBackStack() },
                     )
                 }
@@ -236,9 +278,10 @@ fun FossquizNav(
                     route = "learn/{setId}",
                     arguments = listOf(navArgument("setId") { type = NavType.StringType }),
                 ) { entry ->
+                    val setId = entry.arguments?.getString("setId").orEmpty()
                     LearnRoute(
                         repository = repository,
-                        setId = entry.arguments?.getString("setId").orEmpty(),
+                        source = StudySource.SingleSet(setId),
                         onBack = { nav.popBackStack() },
                     )
                 }
@@ -246,9 +289,10 @@ fun FossquizNav(
                     route = "match/{setId}",
                     arguments = listOf(navArgument("setId") { type = NavType.StringType }),
                 ) { entry ->
+                    val setId = entry.arguments?.getString("setId").orEmpty()
                     MatchRoute(
                         repository = repository,
-                        setId = entry.arguments?.getString("setId").orEmpty(),
+                        source = StudySource.SingleSet(setId),
                         onBack = { nav.popBackStack() },
                     )
                 }
@@ -256,11 +300,55 @@ fun FossquizNav(
                     route = "test/{setId}",
                     arguments = listOf(navArgument("setId") { type = NavType.StringType }),
                 ) { entry ->
+                    val setId = entry.arguments?.getString("setId").orEmpty()
                     TestRoute(
                         repository = repository,
-                        setId = entry.arguments?.getString("setId").orEmpty(),
+                        source = StudySource.SingleSet(setId),
                         onBack = { nav.popBackStack() },
                     )
+                }
+                // Multi-unit study routes
+                composable(
+                    route = "study_multi/{mode}/{setIds}",
+                    arguments = listOf(
+                        navArgument("mode") { type = NavType.StringType },
+                        navArgument("setIds") { type = NavType.StringType },
+                    ),
+                ) { entry ->
+                    val mode = entry.arguments?.getString("mode").orEmpty()
+                    val ids = entry.arguments?.getString("setIds")
+                        .orEmpty()
+                        .split(",")
+                        .filter { it.isNotBlank() }
+                    val source = StudySource.MultiSet(ids)
+                    when (mode) {
+                        "flash" -> FlashcardRoute(repository, source, onBack = { nav.popBackStack() })
+                        "learn" -> LearnRoute(repository, source, onBack = { nav.popBackStack() })
+                        "match" -> MatchRoute(repository, source, onBack = { nav.popBackStack() })
+                        else -> TestRoute(repository, source, onBack = { nav.popBackStack() })
+                    }
+                }
+                // Difficult words practice routes
+                composable(
+                    route = "study_difficult/{mode}?setId={setId}",
+                    arguments = listOf(
+                        navArgument("mode") { type = NavType.StringType },
+                        navArgument("setId") {
+                            type = NavType.StringType
+                            nullable = true
+                            defaultValue = null
+                        },
+                    ),
+                ) { entry ->
+                    val mode = entry.arguments?.getString("mode").orEmpty()
+                    val setId = entry.arguments?.getString("setId")
+                    val source = StudySource.DifficultWords(setId)
+                    when (mode) {
+                        "flash" -> FlashcardRoute(repository, source, onBack = { nav.popBackStack() })
+                        "learn" -> LearnRoute(repository, source, onBack = { nav.popBackStack() })
+                        "match" -> MatchRoute(repository, source, onBack = { nav.popBackStack() })
+                        else -> TestRoute(repository, source, onBack = { nav.popBackStack() })
+                    }
                 }
             }
         }

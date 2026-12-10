@@ -66,21 +66,22 @@
       history: document.getElementById('view-history'),
     },
     navBtns: {
-      library: document.getElementById('nav-btn-library'),
-      import: document.getElementById('nav-btn-import'),
-      prompt: document.getElementById('nav-btn-prompt'),
-      history: document.getElementById('nav-btn-history'),
+      library: document.getElementById('nav-library-btn'),
+      import: document.getElementById('nav-import-btn'),
+      prompt: document.getElementById('nav-prompt-btn'),
+      history: document.getElementById('nav-history-btn'),
     },
-    themeToggle: document.getElementById('theme-toggle-btn'),
-    setsContainer: document.getElementById('sets-container'),
-    setsEmpty: document.getElementById('sets-empty'),
-    librarySearch: document.getElementById('library-search'),
-    searchClear: document.getElementById('search-clear'),
+    themeToggle: document.getElementById('theme-toggle'),
+    setsContainer: document.getElementById('sets-grid'),
+    setsEmpty: document.getElementById('sets-empty-state'),
+    setsCountBadge: document.getElementById('sets-count-badge'),
+    librarySearch: document.getElementById('sets-search'),
     
     // Study Topbar
     studyBackBtn: document.getElementById('study-back-btn'),
     studySetTitle: document.getElementById('study-set-title'),
     studySetMeta: document.getElementById('study-set-meta'),
+    btnStudyEdit: document.getElementById('btn-study-edit'),
     modeTabs: document.querySelectorAll('.mode-tab'),
     modePanels: {
       flashcards: document.getElementById('mode-panel-flashcards'),
@@ -128,8 +129,8 @@
     quizOptionsContainer: document.getElementById('quiz-options-container'),
     quizWrittenContainer: document.getElementById('quiz-written-container'),
     quizWrittenInput: document.getElementById('quiz-written-input'),
-    btnQuizCheckWritten: document.getElementById('btn-quiz-check-written'),
-    quizFeedback: document.getElementById('quiz-feedback'),
+    btnQuizCheckWritten: document.getElementById('btn-quiz-submit-written'),
+    quizFeedback: document.getElementById('quiz-feedback-box'),
     quizFeedbackTitle: document.getElementById('quiz-feedback-title'),
     quizFeedbackDetail: document.getElementById('quiz-feedback-detail'),
     quizFeedbackNotes: document.getElementById('quiz-feedback-notes'),
@@ -138,7 +139,7 @@
     quizScoreMsg: document.getElementById('quiz-score-msg'),
     quizScoreSummary: document.getElementById('quiz-score-summary'),
     btnQuizRetryMissed: document.getElementById('btn-quiz-retry-missed'),
-    btnQuizRetryAll: document.getElementById('btn-quiz-retry-all'),
+    btnQuizRetryAll: document.getElementById('btn-quiz-restart'),
     quizBreakdownList: document.getElementById('quiz-breakdown-list'),
 
     // Match Elements
@@ -159,7 +160,7 @@
     learnPromptLabel: document.getElementById('learn-prompt-label'),
     learnPromptText: document.getElementById('learn-prompt-text'),
     learnOptionsContainer: document.getElementById('learn-options-container'),
-    learnFeedback: document.getElementById('learn-feedback'),
+    learnFeedback: document.getElementById('learn-feedback-box'),
     learnFeedbackTitle: document.getElementById('learn-feedback-title'),
     learnFeedbackDetail: document.getElementById('learn-feedback-detail'),
     learnFeedbackNotes: document.getElementById('learn-feedback-notes'),
@@ -178,8 +179,8 @@
     // History Elements
     historyFilterSet: document.getElementById('history-filter-set'),
     historyFilterMode: document.getElementById('history-filter-mode'),
-    historyAccuracyVal: document.getElementById('history-accuracy-val'),
-    historyAccuracySub: document.getElementById('history-accuracy-sub'),
+    historyAccuracyVal: document.getElementById('history-avg-score-val'),
+    historyAccuracySub: document.getElementById('history-avg-score-sub'),
     historySessionsVal: document.getElementById('history-sessions-val'),
     historySessionsSub: document.getElementById('history-sessions-sub'),
     historyStreakVal: document.getElementById('history-streak-val'),
@@ -187,13 +188,13 @@
     chartDonutContainer: document.getElementById('chart-donut-container'),
     chartBarContainer: document.getElementById('chart-bar-container'),
     historyTableContainer: document.getElementById('history-table-container'),
-    btnClearHistory: document.getElementById('btn-clear-history'),
+    btnHistoryRefresh: document.getElementById('btn-history-refresh'),
+    btnClearHistory: document.getElementById('btn-history-clear'),
 
     // Import Elements
     fileDropzone: document.getElementById('file-dropzone'),
     fileInput: document.getElementById('file-input'),
     importJsonPaste: document.getElementById('import-json-paste'),
-    importFallbackTitle: document.getElementById('import-fallback-title'),
     btnImportPreview: document.getElementById('btn-import-preview'),
     importPreviewBox: document.getElementById('import-preview-box'),
     previewSummaryBadge: document.getElementById('preview-summary-badge'),
@@ -223,7 +224,6 @@
     btnModalSetCancel: document.getElementById('btn-modal-set-cancel'),
     btnModalSetSave: document.getElementById('btn-modal-set-save'),
     btnCreateSet: document.getElementById('btn-create-set'),
-    btnGoImport: document.getElementById('btn-go-import'),
     btnEmptyImport: document.getElementById('btn-empty-import'),
     btnEmptyCreate: document.getElementById('btn-empty-create'),
   };
@@ -350,6 +350,9 @@
     });
 
     el.setsContainer.innerHTML = '';
+    if (el.setsCountBadge) {
+      el.setsCountBadge.textContent = filtered.length === 1 ? '1 set' : `${filtered.length} sets`;
+    }
     if (filtered.length === 0) {
       el.setsEmpty.style.display = 'block';
       el.setsContainer.style.display = 'none';
@@ -541,6 +544,8 @@
       state.fcCorrectIds.delete(card.id);
     }
 
+    reportCardResult(card.id, state.activeSet.id, isRight);
+
     if (state.fcIndex < state.fcCards.length - 1) {
       state.fcIndex++;
       updateFlashcardUI();
@@ -699,6 +704,7 @@
     el.quizPromptText.textContent = q.promptText;
 
     el.quizFeedback.style.display = 'none';
+    el.btnQuizNext.style.display = 'none';
 
     if (q.type === 'choice') {
       el.quizWrittenContainer.style.display = 'none';
@@ -760,7 +766,7 @@
       givenAnswer,
     });
 
-    el.quizFeedback.className = `quiz-feedback-box ${isCorrect ? 'correct' : 'incorrect'}` its;
+    el.quizFeedback.className = `quiz-feedback ${isCorrect ? 'correct' : 'incorrect'}`;
     el.quizFeedbackTitle.textContent = isCorrect ? 'Correct! 🎉' : 'Incorrect';
     el.quizFeedbackDetail.innerHTML = isCorrect 
       ? `<strong>${escapeHtml(q.correctAns)}</strong>`
@@ -773,7 +779,10 @@
       el.quizFeedbackNotes.style.display = 'none';
     }
 
+    reportCardResult(q.card.id, state.activeSet.id, isCorrect);
+
     el.quizFeedback.style.display = 'block';
+    el.btnQuizNext.style.display = 'inline-flex';
     setTimeout(() => el.btnQuizNext.focus(), 50);
   }
 
@@ -1023,6 +1032,7 @@
     el.learnPromptText.textContent = card.languageA;
 
     el.learnFeedback.style.display = 'none';
+    el.btnLearnNext.style.display = 'none';
     el.learnOptionsContainer.style.display = 'grid';
     el.learnOptionsContainer.innerHTML = '';
 
@@ -1060,7 +1070,7 @@
       state.learnQueue.push(card);
     }
 
-    el.learnFeedback.className = `quiz-feedback-box ${isCorrect ? 'correct' : 'incorrect'}`;
+    el.learnFeedback.className = `quiz-feedback ${isCorrect ? 'correct' : 'incorrect'}`;
     el.learnFeedbackTitle.textContent = isCorrect ? 'Correct! 🎉' : 'Needs review';
     el.learnFeedbackDetail.innerHTML = isCorrect 
       ? `<strong>${escapeHtml(card.languageB)}</strong>` 
@@ -1073,7 +1083,10 @@
       el.learnFeedbackNotes.style.display = 'none';
     }
 
+    reportCardResult(card.id, state.activeSet.id, isCorrect);
+
     el.learnFeedback.style.display = 'block';
+    el.btnLearnNext.style.display = 'inline-flex';
     setTimeout(() => el.btnLearnNext.focus(), 50);
   }
 
@@ -1490,7 +1503,7 @@
     try {
       const cleaned = extractJsonString(rawJson);
       const parsed = JSON.parse(cleaned);
-      const fallback = el.importFallbackTitle.value.trim() || fileName || 'Imported vocabulary';
+      const fallback = fileName || 'Imported vocabulary';
       const sets = normalizeParsedJson(parsed, fallback);
 
       if (sets.length === 0) throw new Error('No valid sets or cards recognized.');
@@ -1532,7 +1545,7 @@
     el.btnImportCommit.textContent = 'Importing to phone...';
 
     try {
-      const fallback = el.importFallbackTitle.value.trim() || 'Imported vocabulary';
+      const fallback = (state.importParsedSets && state.importParsedSets[0] && state.importParsedSets[0].title) || 'Imported vocabulary';
       const result = await api(`/api/import?title=${encodeURIComponent(fallback)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json; charset=UTF-8' },
@@ -1705,16 +1718,18 @@
   function setupEventListeners() {
     // Search
     el.librarySearch.addEventListener('input', () => {
-      el.searchClear.style.display = el.librarySearch.value ? 'block' : 'none';
-      renderLibrary(state.sets);
-    });
-    el.searchClear.addEventListener('click', () => {
-      el.librarySearch.value = '';
-      el.searchClear.style.display = 'none';
       renderLibrary(state.sets);
     });
 
     el.vocabSearch.addEventListener('input', () => renderVocabList());
+    if (el.btnStudyEdit) {
+      el.btnStudyEdit.addEventListener('click', () => {
+        if (state.activeSet) openEditModal(state.activeSet.id);
+      });
+    }
+    if (el.btnHistoryRefresh) {
+      el.btnHistoryRefresh.addEventListener('click', () => loadHistory());
+    }
 
     // Flashcard Buttons
     el.flashcard.addEventListener('click', flipFlashcard);
@@ -1807,7 +1822,6 @@
     // Modals
     el.btnCreateSet.addEventListener('click', () => openEditModal(null));
     el.btnEmptyCreate.addEventListener('click', () => openEditModal(null));
-    el.btnGoImport.addEventListener('click', () => showView('import'));
     el.btnEmptyImport.addEventListener('click', () => showView('import'));
 
     el.btnModalAddRow.addEventListener('click', () => addModalCardRow());
@@ -1816,7 +1830,7 @@
     el.btnModalSetSave.addEventListener('click', saveModalSet);
 
     // Prompt copy buttons
-    el.btnCopyPromptQuick.addEventListener('click', copyPromptToClipboard);
+    el.btnCopyPromptQuick.addEventListener('click', () => showView('prompt'));
     el.btnCopyPromptMain.addEventListener('click', copyPromptToClipboard);
 
     setupImportHandlers();
@@ -1879,6 +1893,15 @@
   }
 
   // --- HELPERS ---
+  function reportCardResult(cardId, setId, correct) {
+    if (!cardId || !setId) return;
+    api('/api/card-result', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cardId, setId, correct }),
+    }).catch(() => {});
+  }
+
   function showToast(msg) {
     const toast = document.createElement('div');
     toast.className = 'toast';
@@ -1924,25 +1947,41 @@
 
   function normalizeParsedJson(data, fallbackTitle) {
     const sets = [];
-    if (Array.isArray(data)) {
-      sets.push({
-        title: fallbackTitle,
-        description: '',
-        languageAName: 'Language A',
-        languageBName: 'Language B',
-        cards: data.map(item => parseCardObject(item)),
-      });
-    } else if (data && typeof data === 'object') {
-      const cardsArray = data.cards || data.vocabularies || data.vocabulary || data.terms || data.words || data.items || [];
-      sets.push({
-        title: data.title || data.name || data.topic || fallbackTitle,
-        description: data.description || data.desc || '',
-        languageAName: data.languageAName || data.sideAName || 'Language A',
-        languageBName: data.languageBName || data.sideBName || 'Language B',
+    const parseOne = (obj, fallback) => {
+      const cardsArray = obj.cards || obj.vocabularies || obj.vocabulary || obj.terms || obj.words || obj.items || obj.entries || [];
+      return {
+        title: obj.title || obj.name || obj.topic || fallback,
+        description: obj.description || obj.desc || obj.summary || '',
+        languageAName: obj.languageAName || obj.sideAName || 'Language A',
+        languageBName: obj.languageBName || obj.sideBName || 'Language B',
         cards: cardsArray.map(item => parseCardObject(item)),
-      });
+      };
+    };
+
+    if (Array.isArray(data)) {
+      const looksLikeSetList = data.length > 0 && data.every(
+        item => item && typeof item === 'object' && !Array.isArray(item) && (item.cards || item.vocabularies || item.vocabulary || item.terms || item.words || item.items),
+      );
+      if (looksLikeSetList) {
+        data.forEach((obj, idx) => sets.push(parseOne(obj, `${fallbackTitle} ${idx + 1}`)));
+      } else {
+        sets.push({
+          title: fallbackTitle,
+          description: '',
+          languageAName: 'Language A',
+          languageBName: 'Language B',
+          cards: data.map(item => parseCardObject(item)),
+        });
+      }
+    } else if (data && typeof data === 'object') {
+      const multi = data.sets || data.studySets || data.decks;
+      if (Array.isArray(multi)) {
+        multi.forEach((obj, idx) => sets.push(parseOne(obj, `${fallbackTitle} ${idx + 1}`)));
+      } else {
+        sets.push(parseOne(data, fallbackTitle));
+      }
     }
-    return sets;
+    return sets.filter(s => s.cards.length > 0);
   }
 
   function parseCardObject(item) {

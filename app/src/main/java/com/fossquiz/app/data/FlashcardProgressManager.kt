@@ -29,7 +29,18 @@ object FlashcardProgressManager {
         return prefs.getString(KEY_LAST_STUDIED_SET, null)
     }
 
-    fun saveProgress(context: Context, progress: FlashcardProgress) {
+    fun clearLastStudiedIfMatches(context: Context, setId: String) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (prefs.getString(KEY_LAST_STUDIED_SET, null) == setId) {
+            prefs.edit().remove(KEY_LAST_STUDIED_SET).apply()
+        }
+    }
+
+    fun saveProgress(
+        context: Context,
+        progress: FlashcardProgress,
+        updateLastStudied: Boolean = true,
+    ) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val json = JSONObject().apply {
             put("setId", progress.setId)
@@ -41,41 +52,54 @@ object FlashcardProgressManager {
             put("isReversed", progress.isReversed)
             put("updatedAt", progress.updatedAt)
         }
-        prefs.edit()
-            .putString("progress_${progress.setId}", json.toString())
-            .putString(KEY_LAST_STUDIED_SET, progress.setId)
-            .apply()
+        prefs.edit().apply {
+            putString("progress_${progress.setId}", json.toString())
+            if (updateLastStudied) {
+                putString(KEY_LAST_STUDIED_SET, progress.setId)
+            }
+            apply()
+        }
     }
 
     fun loadProgress(context: Context, setId: String, availableCardIds: List<String>): FlashcardProgress? {
+        if (availableCardIds.isEmpty()) return null
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val raw = prefs.getString("progress_$setId", null) ?: return null
         return try {
             val json = JSONObject(raw)
             val orderArr = json.getJSONArray("order")
-            val order = (0 until orderArr.length()).map { orderArr.getString(it) }
+            val rawOrder = (0 until orderArr.length()).map { orderArr.getString(it) }
 
-            // Validate that cards in saved order still exist
+            // Filter saved order & scores to cards that still exist in this session
             val availableSet = availableCardIds.toSet()
-            if (order.isEmpty() || !order.any { it in availableSet }) {
+            val filteredOrder = rawOrder.filter { it in availableSet }.distinct()
+            if (filteredOrder.isEmpty()) {
                 clearProgress(context, setId)
                 null
             } else {
+                // Append any newly added cards so they aren't silently dropped
+                val missingNew = availableCardIds.filter { it !in filteredOrder }
+                val finalOrder = filteredOrder + missingNew
+
                 val correctArr = json.optJSONArray("correctIds")
                 val correctIds = if (correctArr != null) {
-                    (0 until correctArr.length()).map { correctArr.getString(it) }.toSet()
+                    (0 until correctArr.length()).map { correctArr.getString(it) }
+                        .filter { it in availableSet }
+                        .toSet()
                 } else {
                     emptySet()
                 }
 
                 val incorrectArr = json.optJSONArray("incorrectIds")
                 val incorrectIds = if (incorrectArr != null) {
-                    (0 until incorrectArr.length()).map { incorrectArr.getString(it) }.toSet()
+                    (0 until incorrectArr.length()).map { incorrectArr.getString(it) }
+                        .filter { it in availableSet }
+                        .toSet()
                 } else {
                     emptySet()
                 }
 
-                val index = json.getInt("index").coerceIn(0, (order.size - 1).coerceAtLeast(0))
+                val index = json.getInt("index").coerceIn(0, (finalOrder.size - 1).coerceAtLeast(0))
                 val flipped = json.optBoolean("flipped", false)
                 val isReversed = json.optBoolean("isReversed", false)
                 val updatedAt = json.optLong("updatedAt", System.currentTimeMillis())
@@ -83,7 +107,7 @@ object FlashcardProgressManager {
                 FlashcardProgress(
                     setId = setId,
                     index = index,
-                    order = order,
+                    order = finalOrder,
                     flipped = flipped,
                     correctIds = correctIds,
                     incorrectIds = incorrectIds,

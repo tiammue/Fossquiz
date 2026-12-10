@@ -82,18 +82,25 @@ object StudyMistakesManager {
         val resultSet = computeMistakesFromHistory(runs, runCount, validCardIds).toMutableSet()
 
         // Also include cards currently marked wrong in the active in-progress session if any
-        try {
-            val inProgress = FlashcardProgressManager.loadProgress(context, setId, validCardIds.toList())
-            if (inProgress != null && inProgress.incorrectIds.isNotEmpty()) {
-                for (id in inProgress.incorrectIds) {
-                    if (validCardIds.isEmpty() || id in validCardIds) {
-                        resultSet.add(id)
+        if (validCardIds.isNotEmpty()) {
+            try {
+                val inProgress = FlashcardProgressManager.loadProgress(context, setId, validCardIds.toList())
+                if (inProgress != null && inProgress.incorrectIds.isNotEmpty()) {
+                    for (id in inProgress.incorrectIds) {
+                        if (id in validCardIds) {
+                            resultSet.add(id)
+                        }
                     }
                 }
+            } catch (_: Exception) {
             }
-        } catch (_: Exception) {
         }
 
         return resultSet
+    }
+
+    fun clearSet(context: Context, setId: String) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().remove("runs_$setId").apply()
     }
 }

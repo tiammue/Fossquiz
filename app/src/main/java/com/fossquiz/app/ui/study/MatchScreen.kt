@@ -12,16 +12,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -56,17 +53,21 @@ import kotlinx.coroutines.isActive
 @Composable
 fun MatchRoute(
     repository: StudyRepository,
-    setId: String,
+    source: StudySource,
     onBack: () -> Unit,
 ) {
-    val vm = viewModel(key = "match-$setId") { SessionViewModel(repository, setId) }
+    val vm = viewModel(key = "match-${source.key}") { SessionViewModel(repository, source) }
     var game by remember { mutableIntStateOf(0) }
     AppScaffold(title = vm.title.ifBlank { "Match" }, onBack = onBack) { padding ->
         when {
             !vm.ready -> LoadingBox(Modifier.padding(padding))
             vm.missing || vm.cards.size < 2 -> EmptyMessage(
                 title = "Match needs two cards",
-                body = "Add another vocabulary card, then pair them against the clock.",
+                body = if (vm.isDifficultMode) {
+                    "You need at least two difficult words to play Match."
+                } else {
+                    "Add another vocabulary card, then pair them against the clock."
+                },
                 modifier = Modifier.padding(padding),
                 actionLabel = "Back",
                 onAction = onBack,
@@ -75,13 +76,24 @@ fun MatchRoute(
                 cards = vm.cards,
                 languageAName = vm.languageAName,
                 languageBName = vm.languageBName,
-                best = vm.bestMatchMillis,
+                best = if (vm.isSingleSet) vm.bestMatchMillis else 0L,
+                trackRecord = vm.isSingleSet,
+                backLabel = if (vm.isSingleSet) "Back to set" else "Done",
                 gameKey = game,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding)
                     .padding(horizontal = 16.dp),
-                onFinished = vm::saveBestMatch,
+                onCardResult = { card, correct -> vm.recordCardResult(card, correct) },
+                onFinished = { millis, cleanMatches, total ->
+                    if (vm.isSingleSet) vm.saveBestMatch(millis)
+                    vm.logStudySession(
+                        mode = "match",
+                        correctCount = cleanMatches,
+                        totalCount = total,
+                        durationSeconds = (millis / 1000L).coerceAtLeast(1L),
+                    )
+                },
                 onReplay = { game++ },
                 onDone = onBack,
             )
@@ -95,29 +107,35 @@ private fun MatchGame(
     languageAName: String,
     languageBName: String,
     best: Long,
+    trackRecord: Boolean,
+    backLabel: String,
     gameKey: Int,
     modifier: Modifier,
-    onFinished: (Long) -> Unit,
+    onCardResult: (CardEntity, Boolean) -> Unit,
+    onFinished: (millis: Long, cleanMatches: Int, total: Int) -> Unit,
     onReplay: () -> Unit,
     onDone: () -> Unit,
 ) {
-    // 5 cards per round so they fit comfortably on phone screens
-    val rounds = remember(cards.map { it.id }, gameKey) { cards.shuffled().chunked(5) }
+    val rounds = remember(cards.map { it.id }, gameKey) {
+        splitMatchRounds(cards.shuffled(), maxPerRound = 5)
+    }
     var roundIndex by remember(gameKey) { mutableIntStateOf(0) }
     val currentRoundCards = rounds.getOrNull(roundIndex) ?: emptyList()
 
-    // Left Column: Language A cards
     var activeA by remember(roundIndex, gameKey) {
         mutableStateOf(currentRoundCards.shuffled())
     }
-    // Right Column: Language B cards (shuffled independently so positions don't align)
+    // Compare against activeA (not currentRoundCards) so rows truly don't align
     var activeB by remember(roundIndex, gameKey) {
-        mutableStateOf(shuffleWithoutIdenticalPositions(currentRoundCards))
+        mutableStateOf(shuffleWithoutIdenticalPositions(activeA))
     }
 
     var selectedA by remember(roundIndex, gameKey) { mutableStateOf<String?>(null) }
     var selectedB by remember(roundIndex, gameKey) { mutableStateOf<String?>(null) }
     var wrongPair by remember(roundIndex, gameKey) { mutableStateOf<Pair<String, String>?>(null) }
+    var missedCardIds by remember(gameKey) { mutableStateOf<Set<String>>(emptySet()) }
+
+    val cardById = remember(cards) { cards.associateBy { it.id } }
 
     var startedAt by remember(gameKey) { mutableLongStateOf(System.currentTimeMillis()) }
     var now by remember(gameKey) { mutableLongStateOf(startedAt) }
@@ -127,6 +145,35 @@ private fun MatchGame(
     val elapsed = (finishedAt ?: now) - startedAt
 
     val finished = finishedAt != null || roundIndex >= rounds.size
+
+    fun handleAttempt(idA: String, idB: String) {
+        if (idA == idB) {
+            val matchedCard = cardById[idA]
+            if (matchedCard != null && idA !in missedCardIds) {
+                onCardResult(matchedCard, true)
+            }
+            val nextA = activeA.filter { it.id != idA }
+            val nextB = activeB.filter { it.id != idA }
+            activeA = nextA
+            activeB = nextB
+            selectedA = null
+            selectedB = null
+            if (nextA.isEmpty()) {
+                val nextRound = roundIndex + 1
+                if (nextRound >= rounds.size) {
+                    finishedAt = System.currentTimeMillis()
+                } else {
+                    roundIndex = nextRound
+                }
+            }
+        } else {
+            wrongPair = idA to idB
+            if (idA !in missedCardIds) {
+                missedCardIds = missedCardIds + idA
+                cardById[idA]?.let { onCardResult(it, false) }
+            }
+        }
+    }
 
     LaunchedEffect(gameKey, finished) {
         if (finished) return@LaunchedEffect
@@ -149,29 +196,38 @@ private fun MatchGame(
         val doneAt = finishedAt ?: return@LaunchedEffect
         if (!saved) {
             val time = doneAt - startedAt
-            wasRecord = best == 0L || time < best
+            wasRecord = trackRecord && (best == 0L || time < best)
             saved = true
-            onFinished(time)
+            val cleanMatches = (cards.size - missedCardIds.size).coerceAtLeast(0)
+            onFinished(time, cleanMatches, cards.size)
         }
     }
 
     if (finished) {
+        val cleanMatches = (cards.size - missedCardIds.size).coerceAtLeast(0)
         Column(
             modifier = modifier.padding(8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text("Cleared! 🎉", style = MaterialTheme.typography.headlineMedium, fontFamily = FontFamily.Serif)
+            Text("Cleared!", style = MaterialTheme.typography.headlineMedium, fontFamily = FontFamily.Serif)
             Text("Time: ${formatDuration(elapsed)}", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             Text(
-                when {
-                    wasRecord -> "🏆 New best time!"
-                    best > 0 -> "Personal best: ${formatDuration(best)}"
-                    else -> "Great work!"
-                },
-                color = if (wasRecord) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.titleMedium,
+                "$cleanMatches of ${cards.size} matched cleanly",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (trackRecord) {
+                Text(
+                    when {
+                        wasRecord -> "New personal best!"
+                        best > 0 -> "Personal best: ${formatDuration(best)}"
+                        else -> "Great work!"
+                    },
+                    color = if (wasRecord) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
             Spacer(Modifier.height(8.dp))
             Button(
                 onClick = onReplay,
@@ -182,7 +238,7 @@ private fun MatchGame(
                 Text("Play again")
             }
             OutlinedButton(onClick = onDone, modifier = Modifier.fillMaxWidth()) {
-                Text("Back to set")
+                Text(backLabel)
             }
         }
         return
@@ -197,7 +253,6 @@ private fun MatchGame(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Top stats bar: Round, completed count, and timer
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             LinearProgressIndicator(
                 progress = { progress },
@@ -209,7 +264,7 @@ private fun MatchGame(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "Round ${roundIndex + 1} of ${rounds.size} • $completedPairs / $totalPairs",
+                    text = "Round ${roundIndex + 1} of ${rounds.size} \u2022 $completedPairs / $totalPairs",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -222,14 +277,13 @@ private fun MatchGame(
             }
         }
 
-        // Column Headers: Language A on the left, Language B on the right
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Surface(
                 shape = RoundedCornerShape(8.dp),
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
                 modifier = Modifier.weight(1f),
             ) {
                 Text(
@@ -238,14 +292,14 @@ private fun MatchGame(
                     textAlign = TextAlign.Center,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
             Surface(
                 shape = RoundedCornerShape(8.dp),
-                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f),
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
                 modifier = Modifier.weight(1f),
             ) {
                 Text(
@@ -254,21 +308,19 @@ private fun MatchGame(
                     textAlign = TextAlign.Center,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.secondary,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
         }
 
-        // Two-column match layout: Language A on the left, Language B on the right
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // LEFT COLUMN: Language A cards
             LazyColumn(
                 modifier = Modifier
                     .weight(1f)
@@ -289,26 +341,7 @@ private fun MatchGame(
                                 selectedA = card.id
                                 val partnerId = selectedB
                                 if (partnerId != null) {
-                                    if (card.id == partnerId) {
-                                        // Match! Remove pair so rest move up and take its place
-                                        val nextA = activeA.filter { it.id != card.id }
-                                        val nextB = activeB.filter { it.id != card.id }
-                                        activeA = nextA
-                                        activeB = nextB
-                                        selectedA = null
-                                        selectedB = null
-                                        if (nextA.isEmpty()) {
-                                            val nextRound = roundIndex + 1
-                                            if (nextRound >= rounds.size) {
-                                                finishedAt = System.currentTimeMillis()
-                                            } else {
-                                                roundIndex = nextRound
-                                            }
-                                        }
-                                    } else {
-                                        // Wrong match
-                                        wrongPair = card.id to partnerId
-                                    }
+                                    handleAttempt(card.id, partnerId)
                                 }
                             }
                         },
@@ -356,7 +389,6 @@ private fun MatchGame(
                 }
             }
 
-            // RIGHT COLUMN: Language B cards
             LazyColumn(
                 modifier = Modifier
                     .weight(1f)
@@ -377,26 +409,7 @@ private fun MatchGame(
                                 selectedB = card.id
                                 val partnerId = selectedA
                                 if (partnerId != null) {
-                                    if (card.id == partnerId) {
-                                        // Match! Remove pair so rest move up and take its place
-                                        val nextA = activeA.filter { it.id != card.id }
-                                        val nextB = activeB.filter { it.id != card.id }
-                                        activeA = nextA
-                                        activeB = nextB
-                                        selectedA = null
-                                        selectedB = null
-                                        if (nextA.isEmpty()) {
-                                            val nextRound = roundIndex + 1
-                                            if (nextRound >= rounds.size) {
-                                                finishedAt = System.currentTimeMillis()
-                                            } else {
-                                                roundIndex = nextRound
-                                            }
-                                        }
-                                    } else {
-                                        // Wrong match
-                                        wrongPair = partnerId to card.id
-                                    }
+                                    handleAttempt(partnerId, card.id)
                                 }
                             }
                         },
@@ -448,15 +461,19 @@ private fun MatchGame(
 }
 
 /**
- * Shuffles items so that if list size > 1, no item shares the same index as the input list.
+ * Shuffles items so that if list size > 1, no item shares the same index as [reference].
  */
-private fun shuffleWithoutIdenticalPositions(cards: List<CardEntity>): List<CardEntity> {
-    if (cards.size <= 1) return cards
-    var shuffled = cards.shuffled()
+private fun shuffleWithoutIdenticalPositions(reference: List<CardEntity>): List<CardEntity> {
+    if (reference.size <= 1) return reference
+    var shuffled = reference.shuffled()
     var attempts = 0
-    while (attempts < 15 && shuffled.indices.any { shuffled[it].id == cards[it].id }) {
-        shuffled = cards.shuffled()
+    while (attempts < 15 && shuffled.indices.any { shuffled[it].id == reference[it].id }) {
+        shuffled = reference.shuffled()
         attempts++
+    }
+    if (shuffled.indices.any { shuffled[it].id == reference[it].id }) {
+        // Deterministic rotation guarantees zero fixed points for size > 1
+        shuffled = reference.drop(1) + reference.first()
     }
     return shuffled
 }

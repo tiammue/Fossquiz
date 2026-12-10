@@ -96,6 +96,37 @@ class QuestionsTest {
         assertTrue(q.promptLabel.contains("Spanish"))
     }
 
+    @Test
+    fun splitMatchRoundsAvoidsSingleCardFinalRound() {
+        assertEquals(listOf(listOf(1, 2, 3), listOf(4, 5, 6)), splitMatchRounds((1..6).toList(), 5))
+        assertEquals(
+            listOf(listOf(1, 2, 3, 4, 5), listOf(6, 7, 8), listOf(9, 10, 11)),
+            splitMatchRounds((1..11).toList(), 5),
+        )
+        assertEquals(listOf(listOf(1, 2, 3, 4, 5)), splitMatchRounds((1..5).toList(), 5))
+        assertEquals(listOf(listOf(1, 2)), splitMatchRounds(listOf(1, 2), 5))
+        assertEquals(emptyList<List<Int>>(), splitMatchRounds(emptyList<Int>(), 5))
+    }
+
+    @Test
+    fun multiUnitQuestionsUsePerCardLanguageNames() {
+        val c1 = CardEntity(id = "1", setId = "es", languageA = "hola", languageB = "hello", position = 0)
+        val c2 = CardEntity(id = "2", setId = "fr", languageA = "bonjour", languageB = "hello", position = 0)
+        val langMap = mapOf(
+            "es" to ("Spanish" to "English"),
+            "fr" to ("French" to "English"),
+        )
+        val questions = buildTestQuestions(
+            cards = listOf(c1, c2),
+            direction = TestDirection.B_TO_A,
+            cardLanguageNames = langMap,
+        )
+        val qEs = questions.first { it.cardId == "1" }
+        val qFr = questions.first { it.cardId == "2" }
+        assertTrue(qEs.promptLabel.contains("Spanish"))
+        assertTrue(qFr.promptLabel.contains("French"))
+    }
+
     private fun card(
         id: String,
         languageA: String,

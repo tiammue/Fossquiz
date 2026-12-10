@@ -10,6 +10,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
@@ -306,16 +307,46 @@ fun ImportRoute(
                             Text("{\n  \"languageAName\": \"Spanish\",\n  \"languageBName\": \"English\",\n  \"cards\": []\n}")
                         },
                     )
-                    OutlinedButton(
-                        onClick = {
-                            fallbackTitle = VocabJson.fallbackTitleFromFileName(state.fileName)
-                            vm.preview(fallbackTitle)
-                        },
-                        enabled = !state.importing && !state.reading,
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Icon(Icons.Filled.ContentPaste, contentDescription = null)
-                        Text("Preview", modifier = Modifier.padding(start = 8.dp))
+                        OutlinedButton(
+                            onClick = {
+                                val pasted = readClipboardText(context)
+                                if (pasted.isNullOrBlank()) {
+                                    scope.launch { snackbar.showSnackbar("Clipboard is empty.") }
+                                } else {
+                                    fallbackTitle = VocabJson.fallbackTitleFromFileName(state.fileName)
+                                    vm.loadText(state.fileName, pasted, fallbackTitle)
+                                }
+                            },
+                            enabled = !state.importing && !state.reading,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Filled.ContentPaste, contentDescription = null)
+                            Text("Paste & preview", modifier = Modifier.padding(start = 6.dp), maxLines = 1)
+                        }
+                        if (state.pasted.isNotBlank()) {
+                            OutlinedButton(
+                                onClick = {
+                                    fallbackTitle = VocabJson.fallbackTitleFromFileName(state.fileName)
+                                    vm.preview(fallbackTitle)
+                                },
+                                enabled = !state.importing && !state.reading,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text("Preview", maxLines = 1)
+                            }
+                        }
+                    }
+                    if (state.pasted.isNotBlank()) {
+                        TextButton(
+                            onClick = { vm.updatePasted("") },
+                            enabled = !state.importing && !state.reading,
+                        ) {
+                            Text("Clear text")
+                        }
                     }
                 }
             }
@@ -347,7 +378,11 @@ private fun PreviewBlock(sets: List<ImportedSet>) {
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Ready to import", style = MaterialTheme.typography.titleMedium)
+            val totalCards = sets.sumOf { it.cards.size }
+            Text(
+                "Ready to import \u00b7 ${sets.size} ${if (sets.size == 1) "set" else "sets"} \u00b7 $totalCards ${if (totalCards == 1) "card" else "cards"}",
+                style = MaterialTheme.typography.titleMedium,
+            )
             sets.forEach { set ->
                 Text(set.title, style = MaterialTheme.typography.titleLarge, fontFamily = FontFamily.Serif)
                 if (set.description.isNotBlank()) {
@@ -389,6 +424,13 @@ private fun readTextCapped(stream: java.io.InputStream, maxBytes: Int): String {
 private fun copyPrompt(context: Context) {
     val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return
     clipboard.setPrimaryClip(ClipData.newPlainText("Fossquiz import prompt", VocabJson.LLM_PROMPT))
+}
+
+private fun readClipboardText(context: Context): String? {
+    val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return null
+    val clip = clipboard.primaryClip ?: return null
+    if (clip.itemCount <= 0) return null
+    return clip.getItemAt(0).coerceToText(context)?.toString()
 }
 
 private fun displayName(context: Context, uri: Uri): String? {

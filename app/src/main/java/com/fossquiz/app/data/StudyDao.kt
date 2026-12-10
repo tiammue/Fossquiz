@@ -46,6 +46,37 @@ interface StudyDao {
     @Query("DELETE FROM cards WHERE setId = :setId")
     suspend fun deleteCardsForSet(setId: String)
 
+    @Query("DELETE FROM cards WHERE id = :cardId")
+    suspend fun deleteCardById(cardId: String)
+
+    // Card performance & difficult words stats
+    @Query("SELECT * FROM card_stats")
+    fun observeAllCardStats(): Flow<List<CardStatEntity>>
+
+    @Query("SELECT * FROM card_stats WHERE setId = :setId")
+    fun observeCardStatsForSet(setId: String): Flow<List<CardStatEntity>>
+
+    @Query("SELECT * FROM card_stats WHERE isDifficult = 1 ORDER BY failCount DESC, lastFailedAt DESC")
+    fun observeDifficultCardStats(): Flow<List<CardStatEntity>>
+
+    @Query("SELECT * FROM card_stats WHERE isDifficult = 1 ORDER BY failCount DESC, lastFailedAt DESC")
+    suspend fun getDifficultCardStats(): List<CardStatEntity>
+
+    @Query("SELECT * FROM card_stats WHERE cardId = :cardId")
+    suspend fun getCardStat(cardId: String): CardStatEntity?
+
+    @Upsert
+    suspend fun upsertCardStat(stat: CardStatEntity)
+
+    @Upsert
+    suspend fun upsertCardStats(stats: List<CardStatEntity>)
+
+    @Query("UPDATE card_stats SET isDifficult = 0, consecutiveCorrect = 0 WHERE isDifficult = 1")
+    suspend fun clearAllDifficultFlags()
+
+    @Query("UPDATE card_stats SET isDifficult = 0, consecutiveCorrect = 0 WHERE setId = :setId AND isDifficult = 1")
+    suspend fun clearDifficultFlagsForSet(setId: String)
+
     // History methods
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSession(session: StudySessionEntity)

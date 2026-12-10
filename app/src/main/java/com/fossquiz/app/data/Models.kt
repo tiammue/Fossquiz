@@ -58,6 +58,40 @@ data class StudySessionEntity(
     val durationSeconds: Long = 0,
 )
 
+@Entity(
+    tableName = "card_stats",
+    foreignKeys = [
+        ForeignKey(
+            entity = CardEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["cardId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+    indices = [
+        Index("setId"),
+        Index("isDifficult"),
+    ],
+)
+data class CardStatEntity(
+    @PrimaryKey val cardId: String,
+    val setId: String,
+    val failCount: Int = 0,
+    val successCount: Int = 0,
+    val consecutiveCorrect: Int = 0,
+    val isDifficult: Boolean = false,
+    val lastFailedAt: Long = 0,
+    val lastStudiedAt: Long = 0,
+)
+
+data class DifficultCardItem(
+    val card: CardEntity,
+    val stat: CardStatEntity,
+    val setTitle: String,
+    val languageAName: String,
+    val languageBName: String,
+)
+
 data class LibrarySet(
     val set: StudySetEntity,
     val cards: List<CardEntity>,

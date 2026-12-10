@@ -1,8 +1,11 @@
 package com.fossquiz.app.ui.home
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,24 +17,41 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.ShowChart
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckBox
+import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.FileUpload
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.LibraryAddCheck
+import androidx.compose.material.icons.filled.LocalFireDepartment
+import androidx.compose.material.icons.filled.Quiz
+import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Style
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -50,6 +70,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -74,13 +95,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 data class HomeState(
     val loaded: Boolean = false,
     val sets: List<LibrarySet> = emptyList(),
     val streak: StreakInfo = StreakInfo(0, 0, false, 0, 0),
+    val difficultTotal: Int = 0,
+    val difficultCountBySet: Map<String, Int> = emptyMap(),
 )
 
 class HomeViewModel(private val repository: StudyRepository) : ViewModel() {
@@ -89,19 +111,33 @@ class HomeViewModel(private val repository: StudyRepository) : ViewModel() {
 
     init {
         viewModelScope.launch {
-            // Seed before the first library emission so the home screen doesn't flash empty.
             runCatching { repository.seedSampleIfEmpty() }.onFailure { /* ignore */ }
             combine(
                 repository.observeLibrary(),
                 repository.observeHistory(),
-            ) { sets, history ->
+                repository.observeDifficultCards(null),
+            ) { sets, history, difficultCards ->
                 val streak = StreakManager.calculate(history)
-                HomeState(loaded = true, sets = sets, streak = streak)
+                val difficultBySet = difficultCards.groupingBy { it.card.setId }.eachCount()
+                HomeState(
+                    loaded = true,
+                    sets = sets,
+                    streak = streak,
+                    difficultTotal = difficultCards.size,
+                    difficultCountBySet = difficultBySet,
+                )
             }.collect { newState ->
                 _state.value = newState
             }
         }
     }
+}
+
+private enum class LibrarySort(val label: String) {
+    RECENT("Recent"),
+    TITLE("A\u2013Z"),
+    CARDS("Most cards"),
+    DIFFICULT("Most difficult"),
 }
 
 private val Accents = listOf(
@@ -121,6 +157,8 @@ fun HomeRoute(
     onImport: () -> Unit,
     onWebServer: () -> Unit,
     onHistory: (String?) -> Unit,
+    onDifficultWords: () -> Unit,
+    onStudyMulti: (mode: String, setIds: List<String>) -> Unit,
 ) {
     val vm = viewModel { HomeViewModel(repository) }
     val state by vm.state.collectAsState()
@@ -128,6 +166,23 @@ fun HomeRoute(
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
     var query by remember { mutableStateOf("") }
+    var sortBy by remember { mutableStateOf(LibrarySort.RECENT) }
+    var sortMenuOpen by remember { mutableStateOf(false) }
+    var selectionMode by remember { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+
+    // Prune any deleted set IDs from active selection
+    val validSetIds = remember(state.sets) { state.sets.map { it.set.id }.toSet() }
+    LaunchedEffect(validSetIds) {
+        val cleaned = selectedIds.intersect(validSetIds)
+        if (cleaned != selectedIds) selectedIds = cleaned
+        if (state.sets.isEmpty() && selectionMode) selectionMode = false
+    }
+
+    BackHandler(enabled = selectionMode) {
+        selectionMode = false
+        selectedIds = emptySet()
+    }
 
     val homeEntry = nav.currentBackStackEntry
     LaunchedEffect(homeEntry) {
@@ -151,14 +206,48 @@ fun HomeRoute(
                     it.languageB.contains(needle, ignoreCase = true) ||
                     it.notes.contains(needle, ignoreCase = true)
             }
+    }.let { list ->
+        when (sortBy) {
+            LibrarySort.RECENT -> list.sortedByDescending { it.set.updatedAt }
+            LibrarySort.TITLE -> list.sortedBy { it.set.title.lowercase() }
+            LibrarySort.CARDS -> list.sortedByDescending { it.cards.size }
+            LibrarySort.DIFFICULT -> list.sortedByDescending { state.difficultCountBySet[it.set.id] ?: 0 }
+        }
+    }
+
+    val totalCardsInLibrary = remember(state.sets) { state.sets.sumOf { it.cards.size } }
+
+    val selectedSets = state.sets.filter { it.set.id in selectedIds }
+    val selectedPlayableCards = selectedSets.sumOf { lib ->
+        lib.cards.count { it.languageA.isNotBlank() && it.languageB.isNotBlank() }
+    }
+
+    fun toggleSelected(id: String) {
+        selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
     }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbar) },
         floatingActionButton = {
-            FloatingActionButton(onClick = onCreate) {
-                Icon(Icons.Filled.Add, contentDescription = "New set")
+            if (!selectionMode) {
+                FloatingActionButton(onClick = onCreate) {
+                    Icon(Icons.Filled.Add, contentDescription = "New set")
+                }
+            }
+        },
+        bottomBar = {
+            if (selectionMode) {
+                MultiUnitStudyBar(
+                    selectedUnitCount = selectedSets.size,
+                    selectedCardCount = selectedPlayableCards,
+                    onStudy = { mode ->
+                        val orderedIds = selectedSets.map { it.set.id }
+                        if (orderedIds.isNotEmpty()) {
+                            onStudyMulti(mode, orderedIds)
+                        }
+                    },
+                )
             }
         },
     ) { padding ->
@@ -168,75 +257,130 @@ fun HomeRoute(
                 start = 20.dp,
                 end = 20.dp,
                 top = padding.calculateTopPadding() + 18.dp,
-                bottom = padding.calculateBottomPadding() + 88.dp,
+                bottom = padding.calculateBottomPadding() + if (selectionMode) 24.dp else 88.dp,
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Fossquiz", style = MaterialTheme.typography.headlineLarge)
-                        Text(
-                            "Study sets that stay on this device.",
-                            modifier = Modifier.padding(top = 2.dp),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-
-                    // Interactive Streak Badge
+                if (selectionMode) {
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (state.streak.studiedToday) {
-                            Color(0xFF1F6B4A).copy(alpha = 0.14f)
-                        } else if (state.streak.currentStreak > 0) {
-                            Color(0xFFC24E26).copy(alpha = 0.14f)
-                        } else {
-                            MaterialTheme.colorScheme.surfaceVariant
-                        },
-                        border = BorderStroke(
-                            1.dp,
-                            if (state.streak.studiedToday) {
-                                Color(0xFF1F6B4A).copy(alpha = 0.4f)
-                            } else if (state.streak.currentStreak > 0) {
-                                Color(0xFFC24E26).copy(alpha = 0.4f)
-                            } else {
-                                MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
-                            },
-                        ),
-                        modifier = Modifier.clickable { onHistory(null) },
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Text(
-                                if (state.streak.studiedToday) "🔥" else if (state.streak.currentStreak > 0) "⏳" else "✨",
-                                fontSize = 20.sp,
-                            )
-                            Column {
-                                Text(
-                                    "${state.streak.currentStreak} day${if (state.streak.currentStreak == 1) "" else "s"}",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (state.streak.studiedToday) {
-                                        Color(0xFF1F6B4A)
-                                    } else if (state.streak.currentStreak > 0) {
-                                        Color(0xFFC24E26)
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                IconButton(
+                                    onClick = {
+                                        selectionMode = false
+                                        selectedIds = emptySet()
                                     },
-                                )
+                                ) {
+                                    Icon(Icons.Filled.Close, contentDescription = "Exit multi-unit selection")
+                                }
+                                Column {
+                                    Text(
+                                        text = if (selectedSets.isEmpty()) {
+                                            "Select units to study"
+                                        } else {
+                                            "${selectedSets.size} ${if (selectedSets.size == 1) "unit" else "units"} selected"
+                                        },
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    )
+                                    Text(
+                                        text = "$selectedPlayableCards playable ${if (selectedPlayableCards == 1) "card" else "cards"}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
+                                    )
+                                }
+                            }
+                            TextButton(
+                                onClick = {
+                                    val filteredIds = filtered.map { it.set.id }.toSet()
+                                    selectedIds = if (filteredIds.isNotEmpty() && filteredIds.all { it in selectedIds }) {
+                                        selectedIds - filteredIds
+                                    } else {
+                                        selectedIds + filteredIds
+                                    }
+                                },
+                            ) {
+                                val allVisibleSelected = filtered.isNotEmpty() && filtered.all { it.set.id in selectedIds }
+                                Text(if (allVisibleSelected) "Clear" else "Select all")
+                            }
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text("Fossquiz", style = MaterialTheme.typography.headlineLarge)
+                            Text(
+                                text = if (state.loaded && state.sets.isNotEmpty()) {
+                                    "${state.sets.size} ${if (state.sets.size == 1) "unit" else "units"} \u00b7 $totalCardsInLibrary ${if (totalCardsInLibrary == 1) "card" else "cards"} on this device"
+                                } else {
+                                    "Study sets that stay on this device."
+                                },
+                                modifier = Modifier.padding(top = 2.dp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+
+                        // Interactive Streak Badge using theme-aware colors
+                        val streakAccent = when {
+                            state.streak.studiedToday -> MaterialTheme.colorScheme.secondary
+                            state.streak.currentStreak > 0 -> MaterialTheme.colorScheme.primary
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                        val streakContainer = when {
+                            state.streak.studiedToday -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+                            state.streak.currentStreak > 0 -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                            else -> MaterialTheme.colorScheme.surfaceVariant
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = streakContainer,
+                            border = BorderStroke(1.dp, streakAccent.copy(alpha = 0.35f)),
+                            modifier = Modifier.clickable { onHistory(null) },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
                                 Text(
-                                    if (state.streak.studiedToday) "Studied today" else if (state.streak.currentStreak > 0) "Study today!" else "Start streak",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontSize = 10.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    if (state.streak.studiedToday) "\uD83D\uDD25" else if (state.streak.currentStreak > 0) "\u23F3" else "\u2728",
+                                    fontSize = 18.sp,
                                 )
+                                Column {
+                                    Text(
+                                        "${state.streak.currentStreak} day${if (state.streak.currentStreak == 1) "" else "s"}",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = streakAccent,
+                                    )
+                                    Text(
+                                        if (state.streak.studiedToday) "Studied today" else if (state.streak.currentStreak > 0) "Study today!" else "Start streak",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontSize = 10.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             }
                         }
                     }
@@ -260,7 +404,7 @@ fun HomeRoute(
                             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                                 Surface(
                                     shape = CircleShape,
-                                    color = Color(0xFF1F6B4A),
+                                    color = MaterialTheme.colorScheme.secondary,
                                     modifier = Modifier.size(10.dp),
                                 ) {}
                                 Spacer(Modifier.width(10.dp))
@@ -274,7 +418,9 @@ fun HomeRoute(
                                     Text(
                                         url,
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                             }
@@ -302,24 +448,115 @@ fun HomeRoute(
                     shape = RoundedCornerShape(16.dp),
                 )
 
-                Row(
-                    modifier = Modifier.padding(top = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                // Scrollable Quick Actions row so items never clip on narrow displays
+                LazyRow(
+                    modifier = Modifier.padding(top = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    TextButton(onClick = onImport) {
-                        Icon(Icons.Filled.FileUpload, contentDescription = null)
-                        Text("Import", modifier = Modifier.padding(start = 6.dp))
+                    if (state.sets.size >= 2 && !selectionMode) {
+                        item {
+                            QuickActionChip(
+                                icon = Icons.Filled.LibraryAddCheck,
+                                label = "Multi-unit",
+                                highlighted = true,
+                                onClick = {
+                                    selectionMode = true
+                                    selectedIds = emptySet()
+                                },
+                            )
+                        }
                     }
-                    TextButton(onClick = onWebServer) {
-                        Icon(Icons.Filled.Computer, contentDescription = null)
-                        Text("Web Server", modifier = Modifier.padding(start = 6.dp))
+                    item {
+                        QuickActionChip(
+                            icon = Icons.Filled.LocalFireDepartment,
+                            label = if (state.difficultTotal > 0) "Difficult (${state.difficultTotal})" else "Difficult",
+                            onClick = onDifficultWords,
+                        )
                     }
-                    TextButton(onClick = { onHistory(null) }) {
-                        Icon(Icons.AutoMirrored.Filled.ShowChart, contentDescription = null)
-                        Text("History & Stats", modifier = Modifier.padding(start = 6.dp))
+                    item {
+                        QuickActionChip(
+                            icon = Icons.Filled.FileUpload,
+                            label = "Import",
+                            onClick = onImport,
+                        )
+                    }
+                    item {
+                        QuickActionChip(
+                            icon = Icons.Filled.Computer,
+                            label = "Web Server",
+                            onClick = onWebServer,
+                        )
+                    }
+                    item {
+                        QuickActionChip(
+                            icon = Icons.AutoMirrored.Filled.ShowChart,
+                            label = "Stats",
+                            onClick = { onHistory(null) },
+                        )
                     }
                 }
             }
+
+            // Prominent Difficult Words Practice Banner when user has frequently missed words
+            if (!selectionMode && state.difficultTotal > 0 && needle.isEmpty()) {
+                item {
+                    Surface(
+                        onClick = onDifficultWords,
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.3f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.error.copy(alpha = 0.14f),
+                                    modifier = Modifier.size(38.dp),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Filled.LocalFireDepartment,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
+                                }
+                                Column {
+                                    Text(
+                                        text = "Difficult Words (${state.difficultTotal})",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                    )
+                                    Text(
+                                        text = "Practice words you miss often",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f),
+                                    )
+                                }
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = "Open Difficult Words",
+                                tint = MaterialTheme.colorScheme.onErrorContainer,
+                            )
+                        }
+                    }
+                }
+            }
+
             when {
                 !state.loaded -> item { LoadingBox() }
                 state.sets.isEmpty() -> item {
@@ -338,57 +575,328 @@ fun HomeRoute(
                         onAction = { query = "" },
                     )
                 }
-                else -> items(filtered, key = { it.set.id }) { library ->
-                    SetCard(library, onClick = { onOpenSet(library.set.id) })
+                else -> {
+                    if (!selectionMode && state.sets.size >= 2 && needle.isEmpty()) {
+                        item {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = "Long-press a unit to combine multiple.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Box {
+                                    TextButton(
+                                        onClick = { sortMenuOpen = true },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                    ) {
+                                        Icon(
+                                            Icons.AutoMirrored.Filled.Sort,
+                                            contentDescription = "Sort units",
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(sortBy.label, style = MaterialTheme.typography.labelMedium)
+                                    }
+                                    DropdownMenu(
+                                        expanded = sortMenuOpen,
+                                        onDismissRequest = { sortMenuOpen = false },
+                                    ) {
+                                        LibrarySort.entries.forEach { option ->
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        option.label,
+                                                        fontWeight = if (option == sortBy) FontWeight.Bold else FontWeight.Normal,
+                                                    )
+                                                },
+                                                onClick = {
+                                                    sortBy = option
+                                                    sortMenuOpen = false
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    items(filtered, key = { it.set.id }) { library ->
+                        val isSelected = library.set.id in selectedIds
+                        SetCard(
+                            library = library,
+                            difficultCount = state.difficultCountBySet[library.set.id] ?: 0,
+                            selectionMode = selectionMode,
+                            selected = isSelected,
+                            onClick = {
+                                if (selectionMode) {
+                                    toggleSelected(library.set.id)
+                                } else {
+                                    onOpenSet(library.set.id)
+                                }
+                            },
+                            onLongClick = {
+                                if (!selectionMode) {
+                                    selectionMode = true
+                                    selectedIds = setOf(library.set.id)
+                                } else {
+                                    toggleSelected(library.set.id)
+                                }
+                            },
+                        )
+                    }
                 }
             }
-            item {
-                Text(
-                    "Nothing is uploaded to the cloud. Sets live in a database on this phone.",
-                    modifier = Modifier.padding(top = 12.dp, bottom = 8.dp),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                UpdateSection(updateChecker)
+
+            if (!selectionMode) {
+                item {
+                    Text(
+                        "Nothing is uploaded to the cloud. Sets live in a database on this phone.",
+                        modifier = Modifier.padding(top = 12.dp, bottom = 8.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    UpdateSection(updateChecker)
+                }
             }
         }
     }
 }
 
 @Composable
-private fun SetCard(library: LibrarySet, onClick: () -> Unit) {
+private fun QuickActionChip(
+    icon: ImageVector,
+    label: String,
+    highlighted: Boolean = false,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        color = if (highlighted) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+        } else {
+            MaterialTheme.colorScheme.surface
+        },
+        border = BorderStroke(
+            1.dp,
+            if (highlighted) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+            } else {
+                MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+            },
+        ),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+                tint = if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = if (highlighted) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+private fun MultiUnitStudyBar(
+    selectedUnitCount: Int,
+    selectedCardCount: Int,
+    onStudy: (mode: String) -> Unit,
+) {
+    val canStudy = selectedUnitCount > 0 && selectedCardCount > 0
+    val canMatch = selectedUnitCount > 0 && selectedCardCount >= 2
+
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 6.dp,
+        shadowElevation = 8.dp,
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = if (selectedUnitCount == 0) {
+                    "Tap units above to combine them"
+                } else {
+                    "Study $selectedUnitCount ${if (selectedUnitCount == 1) "unit" else "units"} ($selectedCardCount cards)"
+                },
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilledTonalButton(
+                    onClick = { onStudy("flash") },
+                    enabled = canStudy,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Filled.Style, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.height(2.dp))
+                        Text("Cards", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                    }
+                }
+                FilledTonalButton(
+                    onClick = { onStudy("learn") },
+                    enabled = canStudy,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Filled.School, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.height(2.dp))
+                        Text("Learn", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                    }
+                }
+                OutlinedButton(
+                    onClick = { onStudy("match") },
+                    enabled = canMatch,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Filled.GridView, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.height(2.dp))
+                        Text("Match", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                    }
+                }
+                OutlinedButton(
+                    onClick = { onStudy("test") },
+                    enabled = canStudy,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Filled.Quiz, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.height(2.dp))
+                        Text("Test", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun SetCard(
+    library: LibrarySet,
+    difficultCount: Int,
+    selectionMode: Boolean,
+    selected: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
     val set = library.set
     val count = library.cards.size
-    val accent = Accents[kotlin.math.abs(set.id.hashCode()) % Accents.size]
+    val accent = Accents[Math.floorMod(set.id.hashCode(), Accents.size)]
     val labelA = set.languageAName.ifBlank { "Language A" }
     val labelB = set.languageBName.ifBlank { "Language B" }
 
     Surface(
-        onClick = onClick,
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
-        modifier = Modifier.fillMaxWidth(),
+        color = if (selected) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+        } else {
+            MaterialTheme.colorScheme.surface
+        },
+        border = BorderStroke(
+            width = if (selected) 2.dp else 1.dp,
+            color = if (selected) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+            },
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick,
+            ),
     ) {
         Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
             Box(
                 modifier = Modifier
                     .width(6.dp)
                     .fillMaxHeight()
-                    .clip(RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp))
-                    .background(accent),
+                    .background(if (selected) MaterialTheme.colorScheme.primary else accent),
             )
+            if (selectionMode) {
+                Box(
+                    modifier = Modifier
+                        .padding(start = 12.dp)
+                        .fillMaxHeight(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = if (selected) Icons.Filled.CheckBox else Icons.Filled.CheckBoxOutlineBlank,
+                        contentDescription = if (selected) "Selected" else "Not selected",
+                        tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text(
-                    text = set.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontFamily = FontFamily.Serif,
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = set.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontFamily = FontFamily.Serif,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (difficultCount > 0) {
+                        Spacer(Modifier.width(8.dp))
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.8f),
+                        ) {
+                            Text(
+                                text = "$difficultCount hard",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+                }
                 if (set.description.isNotBlank()) {
                     Text(
                         text = set.description,
@@ -400,17 +908,22 @@ private fun SetCard(library: LibrarySet, onClick: () -> Unit) {
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = if (count == 1) "1 card · $labelA ↔ $labelB" else "$count cards · $labelA ↔ $labelB",
+                        text = if (count == 1) "1 card \u00b7 $labelA \u2194 $labelB" else "$count cards \u00b7 $labelA \u2194 $labelB",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
                     Text(
                         text = formatUpdated(set.updatedAt),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
                     )
                 }
             }

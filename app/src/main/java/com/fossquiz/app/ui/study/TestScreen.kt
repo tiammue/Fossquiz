@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.Button
@@ -29,12 +30,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.fossquiz.app.data.CardEntity
@@ -48,10 +51,10 @@ import com.fossquiz.app.ui.normalizeAnswer
 @Composable
 fun TestRoute(
     repository: StudyRepository,
-    setId: String,
+    source: StudySource,
     onBack: () -> Unit,
 ) {
-    val vm = viewModel(key = "test-$setId") { SessionViewModel(repository, setId) }
+    val vm = viewModel(key = "test-${source.key}") { SessionViewModel(repository, source) }
     var direction by remember { mutableStateOf(TestDirection.A_TO_B) }
     var onSwapAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
@@ -80,8 +83,12 @@ fun TestRoute(
         when {
             !vm.ready -> LoadingBox(Modifier.padding(padding))
             vm.missing || vm.cards.isEmpty() -> EmptyMessage(
-                title = "Nothing to test",
-                body = "Add a complete card to this set first.",
+                title = if (vm.isDifficultMode) "No difficult words" else "Nothing to test",
+                body = if (vm.isDifficultMode) {
+                    "You have mastered all difficult words in this list!"
+                } else {
+                    "Add a complete card to this set first."
+                },
                 modifier = Modifier.padding(padding),
                 actionLabel = "Back",
                 onAction = onBack,
@@ -90,9 +97,16 @@ fun TestRoute(
                 cards = vm.cards,
                 languageAName = vm.languageAName,
                 languageBName = vm.languageBName,
+                cardLanguageNames = vm.cardLanguageNames,
+                setTitleFor = { card -> if (!vm.isSingleSet) vm.setTitleFor(card) else null },
+                backLabel = if (vm.isSingleSet) "Back to set" else "Done",
                 direction = direction,
                 onDirectionChange = { direction = it },
                 onRegisterSwapAction = { action -> onSwapAction = action },
+                onRecordBatch = { results -> vm.recordBatchCardResults(results) },
+                onLogSession = { correct, total, durationSec ->
+                    vm.logStudySession("test", correct, total, durationSeconds = durationSec)
+                },
                 modifier = Modifier.padding(padding),
                 onBack = onBack,
             )
@@ -105,19 +119,40 @@ private fun TestSession(
     cards: List<CardEntity>,
     languageAName: String,
     languageBName: String,
+    cardLanguageNames: Map<String, Pair<String, String>>,
+    setTitleFor: (CardEntity?) -> String?,
+    backLabel: String,
     direction: TestDirection,
     onDirectionChange: (TestDirection) -> Unit,
     onRegisterSwapAction: (() -> Unit) -> Unit,
+    onRecordBatch: (List<Pair<CardEntity, Boolean>>) -> Unit,
+    onLogSession: (correct: Int, total: Int, durationSec: Long) -> Unit,
     modifier: Modifier,
     onBack: () -> Unit,
 ) {
+    val cardById = remember(cards) { cards.associateBy { it.id } }
     var attempt by remember { mutableIntStateOf(0) }
-    val paper = remember(cards, attempt, direction, languageAName, languageBName) {
-        buildTestQuestions(cards, languageAName, languageBName, direction)
+    val paper = remember(cards, attempt, direction, languageAName, languageBName, cardLanguageNames) {
+        buildTestQuestions(cards, languageAName, languageBName, direction, cardLanguageNames)
     }
     var answers by remember(attempt, direction) { mutableStateOf<Map<String, String>>(emptyMap()) }
     var submitted by remember(attempt, direction) { mutableStateOf(false) }
-    var showConfirmDialog by remember { mutableStateOf(false) }
+    var showSwapConfirmDialog by remember { mutableStateOf(false) }
+    var showIncompleteSubmitDialog by remember { mutableStateOf(false) }
+    var startedAt by remember(attempt, direction) { mutableLongStateOf(System.currentTimeMillis()) }
+
+    fun submitPaper() {
+        val graded = paper.map { question ->
+            val given = answers[question.uid].orEmpty()
+            question to (given.isNotBlank() && normalizeAnswer(given) == normalizeAnswer(question.answer))
+        }
+        val correct = graded.count { it.second }
+        val durationSec = ((System.currentTimeMillis() - startedAt) / 1000L).coerceAtLeast(1L)
+        onLogSession(correct, paper.size, durationSec)
+        val batch = graded.mapNotNull { (q, ok) -> cardById[q.cardId]?.let { it to ok } }
+        onRecordBatch(batch)
+        submitted = true
+    }
 
     fun swapDirection() {
         val nextDirection = if (direction == TestDirection.A_TO_B) {
@@ -134,7 +169,7 @@ private fun TestSession(
     fun requestSwap() {
         val hasAnswers = answers.values.any { it.isNotBlank() }
         if (!submitted && hasAnswers) {
-            showConfirmDialog = true
+            showSwapConfirmDialog = true
         } else {
             swapDirection()
         }
@@ -155,19 +190,36 @@ private fun TestSession(
         "$languageAName \u2192 $languageBName"
     }
 
-    if (showConfirmDialog) {
+    if (showSwapConfirmDialog) {
         ConfirmDialog(
             title = "Swap test direction?",
             body = "Current answers will be cleared and the test will switch to $targetDirectionLabel.",
             confirmLabel = "Swap",
             destructive = false,
             onConfirm = {
-                showConfirmDialog = false
+                showSwapConfirmDialog = false
                 swapDirection()
             },
             onDismiss = {
-                showConfirmDialog = false
+                showSwapConfirmDialog = false
             },
+        )
+    }
+
+    val answeredCount = paper.count { !answers[it.uid].isNullOrBlank() }
+    val unansweredCount = (paper.size - answeredCount).coerceAtLeast(0)
+
+    if (showIncompleteSubmitDialog) {
+        ConfirmDialog(
+            title = "Submit incomplete test?",
+            body = "$unansweredCount of ${paper.size} questions are still blank and will be marked wrong.",
+            confirmLabel = "Submit anyway",
+            destructive = false,
+            onConfirm = {
+                showIncompleteSubmitDialog = false
+                submitPaper()
+            },
+            onDismiss = { showIncompleteSubmitDialog = false },
         )
     }
 
@@ -177,6 +229,8 @@ private fun TestSession(
             question to (given.isNotBlank() && normalizeAnswer(given) == normalizeAnswer(question.answer))
         }
         val correct = graded.count { it.second }
+        val scorePercent = if (paper.isNotEmpty()) (correct * 100) / paper.size else 0
+
         LazyColumn(
             modifier = modifier.fillMaxSize(),
             contentPadding = PaddingValues(20.dp),
@@ -184,11 +238,36 @@ private fun TestSession(
         ) {
             item {
                 Text("Score", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                Text(
-                    "$correct / ${paper.size}",
-                    style = MaterialTheme.typography.headlineLarge,
-                    fontFamily = FontFamily.Serif,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        "$correct / ${paper.size}",
+                        style = MaterialTheme.typography.headlineLarge,
+                        fontFamily = FontFamily.Serif,
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = when {
+                            scorePercent >= 80 -> MaterialTheme.colorScheme.secondaryContainer
+                            scorePercent >= 60 -> MaterialTheme.colorScheme.primaryContainer
+                            else -> MaterialTheme.colorScheme.errorContainer
+                        },
+                    ) {
+                        Text(
+                            "$scorePercent%",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = when {
+                                scorePercent >= 80 -> MaterialTheme.colorScheme.onSecondaryContainer
+                                scorePercent >= 60 -> MaterialTheme.colorScheme.onPrimaryContainer
+                                else -> MaterialTheme.colorScheme.onErrorContainer
+                            },
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        )
+                    }
+                }
                 Text(
                     "Direction: $currentDirectionLabel",
                     style = MaterialTheme.typography.bodyMedium,
@@ -200,6 +279,11 @@ private fun TestSession(
                 )
             }
             itemsIndexed(graded, key = { _, item -> item.first.uid }) { _, (question, ok) ->
+                val textColor = if (ok) {
+                    MaterialTheme.colorScheme.onSecondaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onErrorContainer
+                }
                 Surface(
                     shape = MaterialTheme.shapes.medium,
                     color = if (ok) {
@@ -210,12 +294,12 @@ private fun TestSession(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(question.prompt, style = MaterialTheme.typography.titleMedium)
-                        Text(if (ok) "Correct" else "Expected: ${question.answer}")
+                        Text(question.prompt, style = MaterialTheme.typography.titleMedium, color = textColor)
+                        Text(if (ok) "Correct" else "Expected: ${question.answer}", color = textColor)
                         val given = answers[question.uid].orEmpty()
-                        if (!ok && given.isNotBlank()) Text("You wrote: $given")
-                        if (!ok && given.isBlank()) Text("Left blank")
-                        if (question.notes.isNotBlank()) Text("Notes: ${question.notes}")
+                        if (!ok && given.isNotBlank()) Text("You wrote: $given", color = textColor.copy(alpha = 0.85f))
+                        if (!ok && given.isBlank()) Text("Left blank", color = textColor.copy(alpha = 0.85f))
+                        if (question.notes.isNotBlank()) Text("Notes: ${question.notes}", color = textColor.copy(alpha = 0.85f))
                     }
                 }
             }
@@ -237,7 +321,7 @@ private fun TestSession(
                     Text("Test $targetDirectionLabel")
                 }
                 OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                    Text("Back to set")
+                    Text(backLabel)
                 }
             }
         }
@@ -288,18 +372,45 @@ private fun TestSession(
             }
         }
         item {
-            Text("Answer every question, then check the score.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "Answer every question, then check the score.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "$answeredCount / ${paper.size}",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
         }
         itemsIndexed(paper, key = { _, question -> question.uid }) { index, question ->
+            val sourceTitle = setTitleFor(cardById[question.cardId])
             QuestionBlock(
                 index = index + 1,
                 question = question,
+                sourceSetTitle = sourceTitle,
                 answer = answers[question.uid].orEmpty(),
                 onAnswer = { value -> answers = answers + (question.uid to value) },
             )
         }
         item {
-            Button(onClick = { submitted = true }, modifier = Modifier.fillMaxWidth()) {
+            Button(
+                onClick = {
+                    if (unansweredCount > 0) {
+                        showIncompleteSubmitDialog = true
+                    } else {
+                        submitPaper()
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
                 Text("Check answers")
             }
         }
@@ -310,20 +421,42 @@ private fun TestSession(
 private fun QuestionBlock(
     index: Int,
     question: Question,
+    sourceSetTitle: String?,
     answer: String,
     onAnswer: (String) -> Unit,
 ) {
     Surface(
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                "$index. ${question.promptLabel}",
-                color = MaterialTheme.colorScheme.primary,
-                style = MaterialTheme.typography.labelLarge,
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "$index. ${question.promptLabel}",
+                    color = MaterialTheme.colorScheme.primary,
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.weight(1f),
+                )
+                if (sourceSetTitle != null) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                    ) {
+                        Text(
+                            sourceSetTitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+            }
             Text(question.prompt, style = MaterialTheme.typography.titleLarge, fontFamily = FontFamily.Serif)
             when (question) {
                 is Question.Written -> OutlinedTextField(
@@ -331,6 +464,7 @@ private fun QuestionBlock(
                     onValueChange = onAnswer,
                     modifier = Modifier.fillMaxWidth(),
                     label = { Text("Answer") },
+                    singleLine = true,
                 )
                 is Question.Choice -> question.options.forEach { option ->
                     Row(

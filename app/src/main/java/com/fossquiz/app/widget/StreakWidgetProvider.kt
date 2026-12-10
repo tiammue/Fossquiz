@@ -109,10 +109,10 @@ class StreakWidgetProvider : AppWidgetProvider() {
             } else {
                 views.setTextViewText(R.id.widget_status_chip, "DUE TODAY")
                 views.setTextColor(R.id.widget_status_chip, ContextCompat.getColor(context, R.color.widget_terracotta))
-                val prompt = if (info.currentStreak > 0) {
-                    "Keep your streak going!"
-                } else {
-                    "Start a study streak today!"
+                val prompt = when {
+                    info.currentStreak > 0 -> "Keep your streak going!"
+                    info.bestStreak > 0 -> "Best: ${info.bestStreak}d \u2022 Start a new streak!"
+                    else -> "Start a study streak today!"
                 }
                 views.setTextViewText(R.id.widget_footer_text, prompt)
             }
@@ -131,6 +131,10 @@ class StreakWidgetProvider : AppWidgetProvider() {
 
             // Resume button directly opens the last studied flashcard deck or main app
             val lastSetId = FlashcardProgressManager.getLastStudiedSetId(context)
+            views.setTextViewText(
+                R.id.widget_btn_resume,
+                if (!lastSetId.isNullOrBlank()) "\u25B6 Resume" else "\u25B6 Study",
+            )
             val resumeIntent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
                 if (!lastSetId.isNullOrBlank()) {

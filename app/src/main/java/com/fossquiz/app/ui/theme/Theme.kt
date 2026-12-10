@@ -31,6 +31,8 @@ private val LightColors = lightColorScheme(
     onSecondaryContainer = Color(0xFF002113),
     tertiary = Color(0xFF3E5875),
     onTertiary = Color.White,
+    tertiaryContainer = Color(0xFFD5E4F6),
+    onTertiaryContainer = Color(0xFF0D2238),
     background = Paper,
     onBackground = Ink,
     surface = PaperCard,
@@ -38,8 +40,11 @@ private val LightColors = lightColorScheme(
     surfaceVariant = Color(0xFFE7E0D4),
     onSurfaceVariant = Color(0xFF514C45),
     outline = Color(0xFF84786C),
+    outlineVariant = Color(0xFFD6CEC2),
     error = Color(0xFFB3261E),
     onError = Color.White,
+    errorContainer = Color(0xFFF9DEDC),
+    onErrorContainer = Color(0xFF410E0B),
 )
 
 private val DarkColors = darkColorScheme(
@@ -53,6 +58,8 @@ private val DarkColors = darkColorScheme(
     onSecondaryContainer = Color(0xFFC8EED9),
     tertiary = Color(0xFFB7C9E2),
     onTertiary = Color(0xFF0E2236),
+    tertiaryContainer = Color(0xFF283E56),
+    onTertiaryContainer = Color(0xFFD5E4F6),
     background = Color(0xFF131311),
     onBackground = Color(0xFFE8E2D8),
     surface = Color(0xFF1C1B18),
@@ -60,8 +67,11 @@ private val DarkColors = darkColorScheme(
     surfaceVariant = Color(0xFF35322C),
     onSurfaceVariant = Color(0xFFD0C8BB),
     outline = Color(0xFF9A9186),
+    outlineVariant = Color(0xFF49453E),
     error = Color(0xFFFFB4AB),
     onError = Color(0xFF690005),
+    errorContainer = Color(0xFF7D231B),
+    onErrorContainer = Color(0xFFFFDAD6),
 )
 
 private val FossquizShapes = Shapes(
