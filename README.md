@@ -1,5 +1,7 @@
 # Fossquiz
 
+[![Download Latest APK](https://img.shields.io/github/v/release/tiammue/Fossquiz?label=Download%20Latest%20APK&style=for-the-badge&logo=android&logoColor=white&color=1F6B4A)](https://github.com/tiammue/Fossquiz/releases/latest)
+
 Offline Android vocabulary trainer with Language A / Language B / Notes cards, JSON import, local web server for computer study/upload, and study modes (flashcards, learn, match, test).
 
 ## Web Server (Study & Upload from Computer)
