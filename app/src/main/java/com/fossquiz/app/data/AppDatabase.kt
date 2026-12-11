@@ -7,18 +7,23 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
+import com.fossquiz.app.spanish.SpanishVocabDao
+import com.fossquiz.app.spanish.SpanishVocabEntity
+
 @Database(
     entities = [
         StudySetEntity::class,
         CardEntity::class,
         StudySessionEntity::class,
         CardStatEntity::class,
+        SpanishVocabEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun studyDao(): StudyDao
+    abstract fun spanishVocabDao(): SpanishVocabDao
 
     companion object {
         private val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -99,13 +104,45 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS spanish_vocab (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        pos TEXT NOT NULL,
+                        article TEXT,
+                        lemma TEXT NOT NULL,
+                        genderRuleHint TEXT,
+                        germanTranslation TEXT NOT NULL,
+                        englishTranslation TEXT,
+                        isCognate INTEGER NOT NULL,
+                        frequencyRank INTEGER NOT NULL,
+                        exampleSpanish TEXT NOT NULL,
+                        exampleClozeTarget TEXT NOT NULL,
+                        exampleGerman TEXT NOT NULL,
+                        exampleWordGlossesJson TEXT NOT NULL,
+                        srsAlgorithm TEXT NOT NULL,
+                        stability REAL NOT NULL,
+                        difficulty REAL NOT NULL,
+                        dueDate TEXT NOT NULL,
+                        reps INTEGER NOT NULL,
+                        lapses INTEGER NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_spanish_vocab_frequencyRank ON spanish_vocab(frequencyRank)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_spanish_vocab_dueDate ON spanish_vocab(dueDate)")
+            }
+        }
+
         fun create(context: Context): AppDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
                 AppDatabase::class.java,
                 "fossquiz.db",
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .fallbackToDestructiveMigration()
                 .build()
         }

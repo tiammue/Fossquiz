@@ -6,6 +6,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.fossquiz.app.basics.BasicsLanguage
+import com.fossquiz.app.basics.BasicsRepository
 import com.fossquiz.app.data.CardEntity
 import com.fossquiz.app.data.CardStatEntity
 import com.fossquiz.app.data.StudyRepository
@@ -31,6 +33,15 @@ sealed interface StudySource {
         } else {
             "difficult:$filterSetId"
         }
+    }
+
+    data class Basics(
+        val topicId: String,
+        val fromLangCode: String,
+        val toLangCode: String,
+        val subGroupId: String? = null,
+    ) : StudySource {
+        override val key: String = "basics:$topicId:$fromLangCode:$toLangCode:${subGroupId ?: "all"}"
     }
 }
 
@@ -66,6 +77,9 @@ class SessionViewModel(
     val isSingleSet: Boolean get() = source is StudySource.SingleSet
     val isMultiSet: Boolean get() = source is StudySource.MultiSet
     val isDifficultMode: Boolean get() = source is StudySource.DifficultWords
+    val isBasicsMode: Boolean get() = source is StudySource.Basics
+    val supportsCardStats: Boolean get() = source !is StudySource.Basics
+    val hasMultipleSources: Boolean get() = isMultiSet || isDifficultMode
 
     val singleSetId: String? get() = (source as? StudySource.SingleSet)?.setId
 
@@ -74,6 +88,7 @@ class SessionViewModel(
             is StudySource.SingleSet -> source.setId
             is StudySource.MultiSet -> "multi:${source.normalizedIds.sorted().joinToString(",")}"
             is StudySource.DifficultWords -> source.filterSetId ?: "difficult"
+            is StudySource.Basics -> "basics:${source.topicId}:${source.fromLangCode}:${source.toLangCode}"
         }
 
     init {
@@ -82,6 +97,7 @@ class SessionViewModel(
                 is StudySource.SingleSet -> loadSingleSet(source.setId)
                 is StudySource.MultiSet -> loadMultiSet(source.normalizedIds)
                 is StudySource.DifficultWords -> loadDifficultWords(source.filterSetId)
+                is StudySource.Basics -> loadBasics(source)
             }
             ready = true
         }
@@ -162,6 +178,29 @@ class SessionViewModel(
         cardStats = difficultItems.associate { it.card.id to it.stat }
     }
 
+    private fun loadBasics(basics: StudySource.Basics) {
+        val from = BasicsLanguage.fromCode(basics.fromLangCode)
+        val to = BasicsLanguage.fromCode(basics.toLangCode)
+        val topic = BasicsRepository.topicById(basics.topicId, from, to)
+        if (topic == null) {
+            missing = true
+            return
+        }
+        val subLabel = basics.subGroupId?.let { id ->
+            topic.subGroups.firstOrNull { it.id == id }?.label
+        }
+        title = if (subLabel != null) "${topic.title} \u00b7 $subLabel" else topic.title
+        subtitle = "${from.displayName} \u2192 ${to.displayName}"
+        languageAName = from.displayName
+        languageBName = to.displayName
+        val loadedCards = BasicsRepository.cardsFor(basics.topicId, from, to, basics.subGroupId)
+        val setKey = loadedCards.firstOrNull()?.setId ?: "basics:${basics.topicId}"
+        cardSetTitles = mapOf(setKey to topic.title)
+        cardLanguageNames = mapOf(setKey to (from.displayName to to.displayName))
+        cards = loadedCards
+        cardStats = emptyMap()
+    }
+
     fun languageNamesFor(card: CardEntity?): Pair<String, String> {
         if (card == null) return languageAName to languageBName
         return cardLanguageNames[card.setId] ?: (languageAName to languageBName)
@@ -177,6 +216,7 @@ class SessionViewModel(
     }
 
     fun recordCardResult(card: CardEntity, correct: Boolean) {
+        if (!supportsCardStats) return
         viewModelScope.launch {
             val previous = cardStats[card.id]
             val updated = repository.recordCardResult(card.id, card.setId, correct)
@@ -193,7 +233,7 @@ class SessionViewModel(
     }
 
     fun recordBatchCardResults(results: List<Pair<CardEntity, Boolean>>) {
-        if (results.isEmpty()) return
+        if (!supportsCardStats || results.isEmpty()) return
         viewModelScope.launch {
             repository.recordBatchCardResults(
                 results.map { (card, correct) -> Triple(card.id, card.setId, correct) },
@@ -202,6 +242,7 @@ class SessionViewModel(
     }
 
     fun toggleCardDifficult(card: CardEntity) {
+        if (!supportsCardStats) return
         viewModelScope.launch {
             val currentlyDifficult = cardStats[card.id]?.isDifficult == true
             val next = !currentlyDifficult
@@ -222,6 +263,7 @@ class SessionViewModel(
     }
 
     fun toggleStar(card: CardEntity) {
+        if (!supportsCardStats) return
         viewModelScope.launch {
             val updated = card.copy(starred = !card.starred)
             repository.updateCard(updated)

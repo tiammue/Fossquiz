@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.ShowChart
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Add
@@ -35,7 +36,6 @@ import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.LibraryAddCheck
@@ -43,7 +43,9 @@ import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Quiz
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Style
+import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
@@ -86,11 +88,11 @@ import com.fossquiz.app.data.StreakInfo
 import com.fossquiz.app.data.StreakManager
 import com.fossquiz.app.data.StudyRepository
 import com.fossquiz.app.server.WebServerManager
+import com.fossquiz.app.spanish.SessionQueueBuilder
+import com.fossquiz.app.spanish.SpanishVocabRepository
 import com.fossquiz.app.ui.EmptyMessage
 import com.fossquiz.app.ui.LoadingBox
 import com.fossquiz.app.ui.formatUpdated
-import com.fossquiz.app.ui.update.UpdateSection
-import com.fossquiz.app.update.UpdateChecker
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -103,28 +105,38 @@ data class HomeState(
     val streak: StreakInfo = StreakInfo(0, 0, false, 0, 0),
     val difficultTotal: Int = 0,
     val difficultCountBySet: Map<String, Int> = emptyMap(),
+    val spanishDueCount: Int = 0,
+    val spanishNewCount: Int = 0,
 )
 
-class HomeViewModel(private val repository: StudyRepository) : ViewModel() {
+class HomeViewModel(
+    private val repository: StudyRepository,
+    private val spanishRepository: SpanishVocabRepository,
+) : ViewModel() {
     private val _state = MutableStateFlow(HomeState())
     val state: StateFlow<HomeState> = _state.asStateFlow()
 
     init {
         viewModelScope.launch {
             runCatching { repository.seedSampleIfEmpty() }.onFailure { /* ignore */ }
+            runCatching { spanishRepository.ensureSeeded() }.onFailure { /* ignore */ }
             combine(
                 repository.observeLibrary(),
                 repository.observeHistory(),
                 repository.observeDifficultCards(null),
-            ) { sets, history, difficultCards ->
+                spanishRepository.observeItems(),
+            ) { sets, history, difficultCards, spanishItems ->
                 val streak = StreakManager.calculate(history)
                 val difficultBySet = difficultCards.groupingBy { it.card.setId }.eachCount()
+                val spanishPlan = SessionQueueBuilder.buildDailySession(spanishItems)
                 HomeState(
                     loaded = true,
                     sets = sets,
                     streak = streak,
                     difficultTotal = difficultCards.size,
                     difficultCountBySet = difficultBySet,
+                    spanishDueCount = spanishPlan.dueCards.size,
+                    spanishNewCount = spanishPlan.newCards.size,
                 )
             }.collect { newState ->
                 _state.value = newState
@@ -150,17 +162,20 @@ private val Accents = listOf(
 @Composable
 fun HomeRoute(
     repository: StudyRepository,
-    updateChecker: UpdateChecker,
+    spanishRepository: SpanishVocabRepository,
     nav: NavHostController,
     onOpenSet: (String) -> Unit,
+    onOpenSpanishSrs: () -> Unit,
     onCreate: () -> Unit,
     onImport: () -> Unit,
     onWebServer: () -> Unit,
+    onSettings: () -> Unit,
     onHistory: (String?) -> Unit,
     onDifficultWords: () -> Unit,
+    onBasics: () -> Unit,
     onStudyMulti: (mode: String, setIds: List<String>) -> Unit,
 ) {
-    val vm = viewModel { HomeViewModel(repository) }
+    val vm = viewModel { HomeViewModel(repository, spanishRepository) }
     val state by vm.state.collectAsState()
     val serverState by WebServerManager.state.collectAsState()
     val context = LocalContext.current
@@ -352,33 +367,56 @@ fun HomeRoute(
                             else -> MaterialTheme.colorScheme.surfaceVariant
                         }
 
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = streakContainer,
-                            border = BorderStroke(1.dp, streakAccent.copy(alpha = 0.35f)),
-                            modifier = Modifier.clickable { onHistory(null) },
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = streakContainer,
+                                border = BorderStroke(1.dp, streakAccent.copy(alpha = 0.35f)),
+                                modifier = Modifier.clickable { onHistory(null) },
                             ) {
-                                Text(
-                                    if (state.streak.studiedToday) "\uD83D\uDD25" else if (state.streak.currentStreak > 0) "\u23F3" else "\u2728",
-                                    fontSize = 18.sp,
-                                )
-                                Column {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
                                     Text(
-                                        "${state.streak.currentStreak} day${if (state.streak.currentStreak == 1) "" else "s"}",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = streakAccent,
+                                        if (state.streak.studiedToday) "\uD83D\uDD25" else if (state.streak.currentStreak > 0) "\u23F3" else "\u2728",
+                                        fontSize = 18.sp,
                                     )
-                                    Text(
-                                        if (state.streak.studiedToday) "Studied today" else if (state.streak.currentStreak > 0) "Study today!" else "Start streak",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontSize = 10.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    Column {
+                                        Text(
+                                            "${state.streak.currentStreak} day${if (state.streak.currentStreak == 1) "" else "s"}",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = streakAccent,
+                                        )
+                                        Text(
+                                            if (state.streak.studiedToday) "Studied today" else if (state.streak.currentStreak > 0) "Study today!" else "Start streak",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontSize = 10.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+                            Surface(
+                                onClick = onSettings,
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(11.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Settings,
+                                        contentDescription = "Settings",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(22.dp),
                                     )
                                 }
                             }
@@ -453,6 +491,23 @@ fun HomeRoute(
                     modifier = Modifier.padding(top = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    item {
+                        QuickActionChip(
+                            icon = Icons.AutoMirrored.Filled.MenuBook,
+                            label = "Basics",
+                            highlighted = true,
+                            onClick = onBasics,
+                        )
+                    }
+                    item {
+                        val ready = state.spanishDueCount + state.spanishNewCount
+                        QuickActionChip(
+                            icon = Icons.Filled.Translate,
+                            label = if (ready > 0) "Spanish SRS ($ready)" else "Spanish SRS",
+                            highlighted = true,
+                            onClick = onOpenSpanishSrs,
+                        )
+                    }
                     if (state.sets.size >= 2 && !selectionMode) {
                         item {
                             QuickActionChip(
@@ -482,17 +537,135 @@ fun HomeRoute(
                     }
                     item {
                         QuickActionChip(
-                            icon = Icons.Filled.Computer,
-                            label = "Web Server",
-                            onClick = onWebServer,
-                        )
-                    }
-                    item {
-                        QuickActionChip(
                             icon = Icons.AutoMirrored.Filled.ShowChart,
                             label = "Stats",
                             onClick = { onHistory(null) },
                         )
+                    }
+                }
+            }
+
+            // Featured Spanish SRS (DE → ES) Deck Banner
+            if (!selectionMode && needle.isEmpty()) {
+                item {
+                    val readyCount = state.spanishDueCount + state.spanishNewCount
+                    Surface(
+                        onClick = onOpenSpanishSrs,
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f),
+                                    modifier = Modifier.size(38.dp),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Translate,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.secondary,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
+                                }
+                                Column {
+                                    Text(
+                                        text = "Spanish SRS (DE \u2192 ES)",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    )
+                                    Text(
+                                        text = if (readyCount > 0) {
+                                            "${state.spanishDueCount} due \u00b7 ${state.spanishNewCount} new \u00b7 FSRS 3-stage articles & cloze"
+                                        } else {
+                                            "All caught up \u00b7 Tap to browse deck or practice ahead"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
+                                    )
+                                }
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = "Open Spanish SRS",
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Basics & Grammar Menu Banner
+            if (!selectionMode && needle.isEmpty()) {
+                item {
+                    Surface(
+                        onClick = onBasics,
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.16f),
+                                    modifier = Modifier.size(38.dp),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.MenuBook,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.tertiary,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
+                                }
+                                Column {
+                                    Text(
+                                        text = "Basics & Grammar",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    )
+                                    Text(
+                                        text = "Colors, numbers, pronouns, tempus & word endings",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.85f),
+                                    )
+                                }
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = "Open Basics and Grammar",
+                                tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                            )
+                        }
                     }
                 }
             }
@@ -649,18 +822,6 @@ fun HomeRoute(
                             },
                         )
                     }
-                }
-            }
-
-            if (!selectionMode) {
-                item {
-                    Text(
-                        "Nothing is uploaded to the cloud. Sets live in a database on this phone.",
-                        modifier = Modifier.padding(top = 12.dp, bottom = 8.dp),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    UpdateSection(updateChecker)
                 }
             }
         }

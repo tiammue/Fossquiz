@@ -406,7 +406,7 @@ private fun FlashDeck(
     val (cardLangA, cardLangB) = vm.languageNamesFor(card)
     val frontLang = if (!isReversed) cardLangA else cardLangB
     val backLang = if (!isReversed) cardLangB else cardLangA
-    val sourceSetTitle = if (!vm.isSingleSet) vm.setTitleFor(card) else null
+    val sourceSetTitle = if (vm.hasMultipleSources) vm.setTitleFor(card) else null
 
     val totalDragX = dragOffsetX + animatedOffsetX.value
     val totalDragY = dragOffsetY + animatedOffsetY.value
@@ -890,15 +890,17 @@ private fun FlashDeck(
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Previous card")
             }
 
-            IconButton(
-                onClick = { card?.let { vm.toggleCardDifficult(it) } },
-                enabled = card != null,
-            ) {
-                Icon(
-                    imageVector = if (isCurrentDifficult) Icons.Filled.LocalFireDepartment else Icons.Outlined.LocalFireDepartment,
-                    contentDescription = if (isCurrentDifficult) "Remove from difficult words" else "Add to difficult words",
-                    tint = if (isCurrentDifficult) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            if (vm.supportsCardStats) {
+                IconButton(
+                    onClick = { card?.let { vm.toggleCardDifficult(it) } },
+                    enabled = card != null,
+                ) {
+                    Icon(
+                        imageVector = if (isCurrentDifficult) Icons.Filled.LocalFireDepartment else Icons.Outlined.LocalFireDepartment,
+                        contentDescription = if (isCurrentDifficult) "Remove from difficult words" else "Add to difficult words",
+                        tint = if (isCurrentDifficult) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
 
             IconButton(

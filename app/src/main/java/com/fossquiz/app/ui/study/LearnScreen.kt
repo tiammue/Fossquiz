@@ -92,7 +92,7 @@ fun LearnRoute(
                 LearnSession(
                     questions = questions,
                     cardById = cardById,
-                    setTitleFor = { card -> if (!vm.isSingleSet) vm.setTitleFor(card) else null },
+                    setTitleFor = { card -> if (vm.hasMultipleSources) vm.setTitleFor(card) else null },
                     backLabel = if (vm.isSingleSet) "Back to set" else "Done",
                     onRecordCard = { card, correct -> vm.recordCardResult(card, correct) },
                     onSessionFinished = { correct, total, durationSec ->
