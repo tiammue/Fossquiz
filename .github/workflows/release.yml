@@ -64,15 +64,12 @@ jobs:
             "$KEYSTORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > keystore.properties
 
       - name: Build signed release APK
-        env:
-          UPDATE_TOKEN: ${{ secrets.UPDATE_GITHUB_TOKEN }}
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease \
             -PVERSION_NAME=${{ steps.version.outputs.version_name }} \
             -PVERSION_CODE=${{ steps.version.outputs.version_code }} \
-            -PUPDATE_REPO=${{ github.repository }} \
-            -PUPDATE_TOKEN="${UPDATE_TOKEN}"
+            -PUPDATE_REPO=${{ github.repository }}
 
       - name: Prepare artifacts
         id: artifacts

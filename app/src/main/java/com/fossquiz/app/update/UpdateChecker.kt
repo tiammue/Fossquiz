@@ -21,21 +21,11 @@ class UpdateChecker(private val appContext: Context) {
         isLenient = true
     }
 
-    private val prefs = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-
     fun currentVersionCode(): Int = BuildConfig.VERSION_CODE
 
     fun currentVersionName(): String = BuildConfig.VERSION_NAME
 
     fun repository(): String = BuildConfig.UPDATE_REPO.ifBlank { "tiammue/Fossquiz" }
-
-    fun savedToken(): String = prefs.getString(KEY_TOKEN, null)
-        ?.takeIf { it.isNotBlank() }
-        ?: BuildConfig.UPDATE_TOKEN
-
-    fun saveToken(token: String) {
-        prefs.edit().putString(KEY_TOKEN, token.trim()).apply()
-    }
 
     suspend fun checkForUpdate(): Result<AvailableUpdate?> = withContext(Dispatchers.IO) {
         runCatching {
@@ -192,10 +182,6 @@ class UpdateChecker(private val appContext: Context) {
             setRequestProperty("Accept", accept)
             setRequestProperty("User-Agent", "Fossquiz/${BuildConfig.VERSION_NAME}")
             setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
-            val token = savedToken()
-            if (token.isNotBlank()) {
-                setRequestProperty("Authorization", "Bearer $token")
-            }
         }
         try {
             return block(connection)
@@ -210,14 +196,9 @@ class UpdateChecker(private val appContext: Context) {
             ?.use { it.readText() }
             .orEmpty()
         return when (connection.responseCode) {
-            401, 403 -> "GitHub denied access. For a private repo, add a personal access token with Contents: Read."
+            401, 403 -> "GitHub denied access or rate-limited the request. Try again later."
             404 -> "No releases found for ${repository()}."
             else -> "Update check failed (${connection.responseCode}). $body"
         }.trim()
-    }
-
-    companion object {
-        private const val PREFS = "fossquiz_updates"
-        private const val KEY_TOKEN = "github_token"
     }
 }

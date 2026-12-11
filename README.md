@@ -39,17 +39,22 @@ Tag format must be `vMAJOR.MINOR.PATCH` (example: `v1.2.3`).
 
 ## In-app updates
 
-Home screen → **Check for updates** reads the latest GitHub Release.
-
-Because this repo is private, the app needs a GitHub token with **Contents: Read** on `tiammue/Fossquiz`:
-
-1. Create a fine-grained PAT for this repo only.
-2. Add it in the app under **GitHub token for private updates**, or set repository secret `UPDATE_GITHUB_TOKEN` so release builds bake it in.
+Settings → **Check for updates** checks the latest public GitHub Release for `tiammue/Fossquiz` and downloads the signed APK directly without any token.
 
 ## Local build
+
+```bash
+./gradlew assembleDebug
+```
+
+For a signed release build:
 
 ```bash
 ./gradlew assembleRelease
 ```
 
-Requires JDK 17 and `keystore.properties`.
+Requires JDK 17 (and `keystore.properties` for release signing).
+
+## License
+
+Licensed under the [Apache License 2.0](LICENSE).

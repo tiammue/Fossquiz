@@ -5,14 +5,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,8 +40,6 @@ fun UpdateSection(
 ) {
     val scope = rememberCoroutineScope()
     var state by remember { mutableStateOf<UpdateUiState>(UpdateUiState.Idle) }
-    var showTokenDialog by remember { mutableStateOf(false) }
-    var tokenDraft by remember { mutableStateOf(checker.savedToken()) }
     var pendingInstall by remember { mutableStateOf<AvailableUpdate?>(null) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -123,42 +118,6 @@ fun UpdateSection(
             enabled = state !is UpdateUiState.Checking && state !is UpdateUiState.Downloading,
             modifier = Modifier.fillMaxWidth(),
         ) { Text("Check for updates") }
-        TextButton(onClick = {
-            tokenDraft = checker.savedToken()
-            showTokenDialog = true
-        }) {
-            Text("GitHub token for private updates")
-        }
-    }
-
-    if (showTokenDialog) {
-        AlertDialog(
-            onDismissRequest = { showTokenDialog = false },
-            title = { Text("GitHub token", fontFamily = FontFamily.Serif) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "Private repos need a fine-grained personal access token with Contents: Read on ${checker.repository()}.",
-                    )
-                    OutlinedTextField(
-                        value = tokenDraft,
-                        onValueChange = { tokenDraft = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("Token") },
-                        singleLine = true,
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    checker.saveToken(tokenDraft)
-                    showTokenDialog = false
-                }) { Text("Save") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showTokenDialog = false }) { Text("Cancel") }
-            },
-        )
     }
 }
 

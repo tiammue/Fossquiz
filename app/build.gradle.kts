@@ -19,9 +19,6 @@ val versionCodeProp = (project.findProperty("VERSION_CODE") as String?)?.toIntOr
 val updateRepo = (project.findProperty("UPDATE_REPO") as String?)
     ?: System.getenv("UPDATE_REPO")
     ?: "tiammue/Fossquiz"
-val updateToken = (project.findProperty("UPDATE_TOKEN") as String?)
-    ?: System.getenv("UPDATE_TOKEN")
-    ?: ""
 
 android {
     namespace = "com.fossquiz.app"
@@ -36,7 +33,6 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         buildConfigField("String", "UPDATE_REPO", "\"$updateRepo\"")
-        buildConfigField("String", "UPDATE_TOKEN", "\"${updateToken.replace("\"", "\\\"")}\"")
     }
 
     signingConfigs {
