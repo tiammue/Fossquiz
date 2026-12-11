@@ -14,7 +14,13 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.fossquiz.app.ai.AiClient
+import com.fossquiz.app.ai.AiSettingsManager
+import com.fossquiz.app.data.AppSettings
 import com.fossquiz.app.data.StudyRepository
+import com.fossquiz.app.spanish.SpanishVocabRepository
+import com.fossquiz.app.ui.basics.BasicsRoute
+import com.fossquiz.app.ui.basics.BasicsTopicRoute
 import com.fossquiz.app.ui.difficult.DifficultWordsRoute
 import com.fossquiz.app.ui.edit.EditRoute
 import com.fossquiz.app.ui.history.HistoryRoute
@@ -22,6 +28,9 @@ import com.fossquiz.app.ui.home.HomeRoute
 import com.fossquiz.app.ui.imports.ImportRoute
 import com.fossquiz.app.ui.server.WebServerRoute
 import com.fossquiz.app.ui.set.SetRoute
+import com.fossquiz.app.ui.settings.SettingsRoute
+import com.fossquiz.app.ui.spanish.SpanishDeckRoute
+import com.fossquiz.app.ui.spanish.SpanishReviewRoute
 import com.fossquiz.app.ui.study.FlashcardRoute
 import com.fossquiz.app.ui.study.LearnRoute
 import com.fossquiz.app.ui.study.MatchRoute
@@ -31,8 +40,25 @@ import com.fossquiz.app.update.UpdateChecker
 
 object Routes {
     const val Home = "home"
+    const val Basics = "basics"
     const val Import = "import"
     const val WebServer = "webserver"
+    const val Settings = "settings"
+    const val SpanishSrs = "spanish_srs"
+    fun basicsTopic(topicId: String, fromLang: String, toLang: String) =
+        "basics_topic/$topicId/$fromLang/$toLang"
+    fun studyBasics(
+        mode: String,
+        topicId: String,
+        fromLang: String,
+        toLang: String,
+        subGroupId: String? = null,
+    ): String = if (subGroupId.isNullOrBlank()) {
+        "study_basics/$mode/$topicId/$fromLang/$toLang"
+    } else {
+        "study_basics/$mode/$topicId/$fromLang/$toLang?subGroup=$subGroupId"
+    }
+    fun spanishReview(practiceAhead: Boolean = false) = "spanish_srs/review?practiceAhead=$practiceAhead"
     fun edit(id: String) = "edit/$id"
     fun set(id: String) = "set/$id"
     fun flash(id: String, missed: Boolean = false) =
@@ -59,7 +85,11 @@ private fun NavHostController.openSet(id: String, popImport: Boolean = false) {
 @Composable
 fun FossquizNav(
     repository: StudyRepository,
+    spanishRepository: SpanishVocabRepository,
     updateChecker: UpdateChecker,
+    appSettings: AppSettings,
+    aiSettingsManager: AiSettingsManager,
+    aiClient: AiClient,
     startDestination: String = Routes.Home,
     openRoute: String? = null,
     onRouteConsumed: () -> Unit = {},
@@ -81,9 +111,14 @@ fun FossquizNav(
                 composable(Routes.Home) {
                     HomeRoute(
                         repository = repository,
-                        updateChecker = updateChecker,
+                        spanishRepository = spanishRepository,
                         nav = nav,
                         onOpenSet = { id -> nav.openSet(id) },
+                        onOpenSpanishSrs = {
+                            nav.navigate(Routes.SpanishSrs) {
+                                launchSingleTop = true
+                            }
+                        },
                         onCreate = {
                             nav.navigate(Routes.edit("new")) {
                                 launchSingleTop = true
@@ -99,6 +134,11 @@ fun FossquizNav(
                                 launchSingleTop = true
                             }
                         },
+                        onSettings = {
+                            nav.navigate(Routes.Settings) {
+                                launchSingleTop = true
+                            }
+                        },
                         onHistory = { setId ->
                             nav.navigate(Routes.history(setId)) {
                                 launchSingleTop = true
@@ -106,6 +146,11 @@ fun FossquizNav(
                         },
                         onDifficultWords = {
                             nav.navigate(Routes.difficult(null)) {
+                                launchSingleTop = true
+                            }
+                        },
+                        onBasics = {
+                            nav.navigate(Routes.Basics) {
                                 launchSingleTop = true
                             }
                         },
@@ -149,6 +194,116 @@ fun FossquizNav(
                 composable(Routes.WebServer) {
                     WebServerRoute(
                         onBack = { nav.popBackStack() },
+                    )
+                }
+                composable(Routes.Basics) {
+                    BasicsRoute(
+                        onBack = { nav.popBackStack() },
+                        onOpenTopic = { topicId, fromLang, toLang ->
+                            nav.navigate(Routes.basicsTopic(topicId, fromLang.code, toLang.code)) {
+                                launchSingleTop = true
+                            }
+                        },
+                    )
+                }
+                composable(
+                    route = "basics_topic/{topicId}/{fromLang}/{toLang}",
+                    arguments = listOf(
+                        navArgument("topicId") { type = NavType.StringType },
+                        navArgument("fromLang") { type = NavType.StringType },
+                        navArgument("toLang") { type = NavType.StringType },
+                    ),
+                ) { entry ->
+                    val topicId = entry.arguments?.getString("topicId").orEmpty()
+                    val fromLang = entry.arguments?.getString("fromLang").orEmpty()
+                    val toLang = entry.arguments?.getString("toLang").orEmpty()
+                    BasicsTopicRoute(
+                        repository = repository,
+                        topicId = topicId,
+                        initialFromCode = fromLang,
+                        initialToCode = toLang,
+                        onBack = { nav.popBackStack() },
+                        onOpenSavedSet = { savedId -> nav.openSet(savedId) },
+                        onStudy = { mode, id, from, to, subGroupId ->
+                            nav.navigate(
+                                Routes.studyBasics(mode, id, from.code, to.code, subGroupId),
+                            ) {
+                                launchSingleTop = true
+                            }
+                        },
+                    )
+                }
+                composable(
+                    route = "study_basics/{mode}/{topicId}/{fromLang}/{toLang}?subGroup={subGroup}",
+                    arguments = listOf(
+                        navArgument("mode") { type = NavType.StringType },
+                        navArgument("topicId") { type = NavType.StringType },
+                        navArgument("fromLang") { type = NavType.StringType },
+                        navArgument("toLang") { type = NavType.StringType },
+                        navArgument("subGroup") {
+                            type = NavType.StringType
+                            nullable = true
+                            defaultValue = null
+                        },
+                    ),
+                ) { entry ->
+                    val mode = entry.arguments?.getString("mode").orEmpty()
+                    val topicId = entry.arguments?.getString("topicId").orEmpty()
+                    val fromLang = entry.arguments?.getString("fromLang").orEmpty()
+                    val toLang = entry.arguments?.getString("toLang").orEmpty()
+                    val subGroup = entry.arguments?.getString("subGroup")
+                    val source = StudySource.Basics(
+                        topicId = topicId,
+                        fromLangCode = fromLang,
+                        toLangCode = toLang,
+                        subGroupId = subGroup,
+                    )
+                    when (mode) {
+                        "flash" -> FlashcardRoute(repository, source, onBack = { nav.popBackStack() })
+                        "learn" -> LearnRoute(repository, source, onBack = { nav.popBackStack() })
+                        "match" -> MatchRoute(repository, source, onBack = { nav.popBackStack() })
+                        else -> TestRoute(repository, source, onBack = { nav.popBackStack() })
+                    }
+                }
+                composable(Routes.SpanishSrs) {
+                    SpanishDeckRoute(
+                        repository = spanishRepository,
+                        onBack = { nav.popBackStack() },
+                        onStartReview = { practiceAhead ->
+                            nav.navigate(Routes.spanishReview(practiceAhead)) {
+                                launchSingleTop = true
+                            }
+                        },
+                    )
+                }
+                composable(
+                    route = "spanish_srs/review?practiceAhead={practiceAhead}",
+                    arguments = listOf(
+                        navArgument("practiceAhead") {
+                            type = NavType.BoolType
+                            defaultValue = false
+                        },
+                    ),
+                ) { entry ->
+                    val practiceAhead = entry.arguments?.getBoolean("practiceAhead") ?: false
+                    SpanishReviewRoute(
+                        repository = spanishRepository,
+                        practiceAhead = practiceAhead,
+                        onBack = { nav.popBackStack() },
+                    )
+                }
+                composable(Routes.Settings) {
+                    SettingsRoute(
+                        appSettings = appSettings,
+                        aiSettingsManager = aiSettingsManager,
+                        aiClient = aiClient,
+                        updateChecker = updateChecker,
+                        onBack = { nav.popBackStack() },
+                        onWebServer = {
+                            nav.navigate(Routes.WebServer) {
+                                launchSingleTop = true
+                            }
+                        },
                     )
                 }
                 composable(
@@ -205,8 +360,15 @@ fun FossquizNav(
                     val setId = raw?.takeUnless { it == "new" }
                     EditRoute(
                         repository = repository,
+                        aiSettingsManager = aiSettingsManager,
+                        aiClient = aiClient,
                         setId = setId,
                         onBack = { nav.popBackStack() },
+                        onOpenSettings = {
+                            nav.navigate(Routes.Settings) {
+                                launchSingleTop = true
+                            }
+                        },
                         onSaved = { id ->
                             if (setId == null) {
                                 nav.navigate(Routes.set(id)) {

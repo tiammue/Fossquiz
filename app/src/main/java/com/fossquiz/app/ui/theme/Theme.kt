@@ -13,6 +13,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.fossquiz.app.data.ThemeMode
 
 private val Ink = Color(0xFF1C1915)
 private val Paper = Color(0xFFF3EEE4)
@@ -129,9 +130,17 @@ private val FossquizType = Typography(
 )
 
 @Composable
-fun FossquizTheme(content: @Composable () -> Unit) {
+fun FossquizTheme(
+    themeMode: ThemeMode = ThemeMode.SYSTEM,
+    content: @Composable () -> Unit,
+) {
+    val darkTheme = when (themeMode) {
+        ThemeMode.SYSTEM -> isSystemInDarkTheme()
+        ThemeMode.LIGHT -> false
+        ThemeMode.DARK -> true
+    }
     MaterialTheme(
-        colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors,
+        colorScheme = if (darkTheme) DarkColors else LightColors,
         typography = FossquizType,
         shapes = FossquizShapes,
         content = content,

@@ -39,6 +39,7 @@ sealed interface UpdateUiState {
 fun UpdateSection(
     checker: UpdateChecker,
     modifier: Modifier = Modifier,
+    showHeader: Boolean = true,
 ) {
     val scope = rememberCoroutineScope()
     var state by remember { mutableStateOf<UpdateUiState>(UpdateUiState.Idle) }
@@ -59,7 +60,9 @@ fun UpdateSection(
     }
 
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Updates", style = MaterialTheme.typography.titleMedium, fontFamily = FontFamily.Serif)
+        if (showHeader) {
+            Text("Updates", style = MaterialTheme.typography.titleMedium, fontFamily = FontFamily.Serif)
+        }
         Text(
             "Installed ${checker.currentVersionName()} (${checker.currentVersionCode()}) · ${checker.repository()}",
             style = MaterialTheme.typography.bodyMedium,

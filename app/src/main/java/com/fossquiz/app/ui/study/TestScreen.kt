@@ -98,7 +98,7 @@ fun TestRoute(
                 languageAName = vm.languageAName,
                 languageBName = vm.languageBName,
                 cardLanguageNames = vm.cardLanguageNames,
-                setTitleFor = { card -> if (!vm.isSingleSet) vm.setTitleFor(card) else null },
+                setTitleFor = { card -> if (vm.hasMultipleSources) vm.setTitleFor(card) else null },
                 backLabel = if (vm.isSingleSet) "Back to set" else "Done",
                 direction = direction,
                 onDirectionChange = { direction = it },

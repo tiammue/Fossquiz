@@ -7,9 +7,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.fossquiz.app.data.ThemeMode
 import com.fossquiz.app.server.WebServerService
 import com.fossquiz.app.ui.FossquizNav
 import com.fossquiz.app.ui.Routes
@@ -34,10 +38,32 @@ class MainActivity : ComponentActivity() {
 
         val app = application as FossquizApp
         setContent {
-            FossquizTheme {
+            val themeMode by app.appSettings.themeMode.collectAsState()
+            val darkTheme = when (themeMode) {
+                ThemeMode.SYSTEM -> isSystemInDarkTheme()
+                ThemeMode.LIGHT -> false
+                ThemeMode.DARK -> true
+            }
+            DisposableEffect(darkTheme) {
+                val barStyle = if (darkTheme) {
+                    SystemBarStyle.dark(Color.TRANSPARENT)
+                } else {
+                    SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                }
+                enableEdgeToEdge(
+                    statusBarStyle = barStyle,
+                    navigationBarStyle = barStyle,
+                )
+                onDispose {}
+            }
+            FossquizTheme(themeMode = themeMode) {
                 FossquizNav(
                     repository = app.repository,
+                    spanishRepository = app.spanishRepository,
                     updateChecker = app.updateChecker,
+                    appSettings = app.appSettings,
+                    aiSettingsManager = app.aiSettingsManager,
+                    aiClient = app.aiClient,
                     startDestination = Routes.Home,
                     openRoute = pendingRoute,
                     onRouteConsumed = { pendingRoute = null },
