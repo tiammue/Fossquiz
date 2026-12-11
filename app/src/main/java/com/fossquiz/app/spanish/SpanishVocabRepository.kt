@@ -1,24 +1,88 @@
 package com.fossquiz.app.spanish
 
+import com.fossquiz.app.data.AppSettings
+import com.fossquiz.app.data.DailyStudyScope
 import com.fossquiz.app.data.StudyRepository
 import com.fossquiz.app.data.StudySessionEntity
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.time.Instant
 import java.util.UUID
 
+data class ScopedVocabSnapshot(
+    val scope: DailyStudyScope,
+    val resolvedScope: ResolvedStudyScope,
+    val items: List<VocabItem>,
+    val dailyPlan: DailySessionPlan,
+)
+
 class SpanishVocabRepository(
     private val dao: SpanishVocabDao,
     private val studyRepository: StudyRepository,
+    private val appSettings: AppSettings,
 ) {
     fun observeItems(): Flow<List<VocabItem>> =
         dao.observeAll().map { rows -> rows.map { it.toVocabItem() } }
+
+    fun observeScopedSnapshot(
+        config: SessionConfig = SessionConfig(maxDueCards = 20, maxNewCards = 8),
+    ): Flow<ScopedVocabSnapshot> {
+        return combine(
+            dao.observeAll(),
+            studyRepository.observeLibrary(),
+            appSettings.dailyStudyScope,
+        ) { daoRows, librarySets, scope ->
+            val now = Instant.now()
+            val resolved = UnitStudyScopeHelper.resolve(librarySets, scope)
+            val persistedStates = daoRows.associate { row ->
+                row.id to row.toVocabItem().srsState
+            }
+
+            val unitItems = UnitCardAdapter.adaptUnits(
+                includedUnits = resolved.includedUnits,
+                existingStates = persistedStates,
+                now = now,
+            )
+
+            val starterItems = if (resolved.includeStarterDeck) {
+                daoRows
+                    .filter { it.sourceSetId == null }
+                    .map { it.toVocabItem() }
+            } else {
+                emptyList()
+            }
+
+            val combined = unitItems + starterItems
+            val plan = SessionQueueBuilder.buildDailySession(
+                allItems = combined,
+                now = now,
+                config = config,
+            )
+
+            ScopedVocabSnapshot(
+                scope = scope,
+                resolvedScope = resolved,
+                items = combined,
+                dailyPlan = plan,
+            )
+        }
+    }
+
+    suspend fun getScopedSnapshot(
+        config: SessionConfig = SessionConfig(maxDueCards = 20, maxNewCards = 8),
+    ): ScopedVocabSnapshot {
+        ensureSeeded()
+        return observeScopedSnapshot(config).first()
+    }
 
     suspend fun getItems(): List<VocabItem> =
         dao.getAll().map { it.toVocabItem() }
 
     suspend fun ensureSeeded(now: Instant = Instant.now()) {
-        if (dao.count() == 0) {
+        val existingStarterCount = dao.getAll().count { it.sourceSetId == null }
+        if (existingStarterCount == 0) {
             val seed = SpanishSeedData.defaultItems(now)
             dao.upsertAll(seed.map { SpanishVocabEntity.fromVocabItem(it) })
         }

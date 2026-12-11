@@ -4,12 +4,13 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -19,7 +20,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RestartAlt
@@ -36,7 +39,9 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -47,15 +52,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.fossquiz.app.data.AppSettings
+import com.fossquiz.app.data.DailyStudyScope
+import com.fossquiz.app.data.StudyScopeMode
 import com.fossquiz.app.spanish.DailySessionPlan
 import com.fossquiz.app.spanish.FsrsScheduler
+import com.fossquiz.app.spanish.ResolvedStudyScope
 import com.fossquiz.app.spanish.ReviewStage
-import com.fossquiz.app.spanish.SessionConfig
-import com.fossquiz.app.spanish.SessionQueueBuilder
 import com.fossquiz.app.spanish.SpanishVocabRepository
 import com.fossquiz.app.spanish.VocabItem
 import com.fossquiz.app.spanish.rememberSpanishTts
@@ -72,12 +80,22 @@ import java.time.Instant
 
 data class SpanishDeckState(
     val loaded: Boolean = false,
+    val scope: DailyStudyScope = DailyStudyScope(),
+    val resolvedScope: ResolvedStudyScope = ResolvedStudyScope(
+        orderedUnits = emptyList(),
+        includedUnits = emptyList(),
+        includedUnitIds = emptySet(),
+        studiedUpToIndex = null,
+        includeStarterDeck = true,
+        summaryLabel = "Starter Deck",
+    ),
     val items: List<VocabItem> = emptyList(),
     val dailyPlan: DailySessionPlan = DailySessionPlan(emptyList(), emptyList(), 0, 0),
 )
 
 class SpanishDeckViewModel(
     private val repository: SpanishVocabRepository,
+    private val appSettings: AppSettings,
 ) : ViewModel() {
     private val _state = MutableStateFlow(SpanishDeckState())
     val state: StateFlow<SpanishDeckState> = _state.asStateFlow()
@@ -85,19 +103,34 @@ class SpanishDeckViewModel(
     init {
         viewModelScope.launch {
             repository.ensureSeeded()
-            repository.observeItems().collect { items ->
-                val plan = SessionQueueBuilder.buildDailySession(
-                    allItems = items,
-                    now = Instant.now(),
-                    config = SessionConfig(maxDueCards = 20, maxNewCards = 8),
-                )
+            repository.observeScopedSnapshot().collect { snapshot ->
                 _state.value = SpanishDeckState(
                     loaded = true,
-                    items = items,
-                    dailyPlan = plan,
+                    scope = snapshot.scope,
+                    resolvedScope = snapshot.resolvedScope,
+                    items = snapshot.items,
+                    dailyPlan = snapshot.dailyPlan,
                 )
             }
         }
+    }
+
+    fun setStudiedUpToUnit(setId: String?) {
+        appSettings.setStudiedUpToUnit(setId)
+    }
+
+    fun setScopeMode(mode: StudyScopeMode) {
+        val currentIncluded = _state.value.resolvedScope.includedUnitIds
+        appSettings.setStudyScopeMode(mode, seedCustomIds = currentIncluded)
+    }
+
+    fun toggleCustomUnit(setId: String) {
+        val currentIncluded = _state.value.resolvedScope.includedUnitIds
+        appSettings.toggleCustomUnit(setId, currentEffectiveIds = currentIncluded)
+    }
+
+    fun setIncludeStarterDeck(include: Boolean) {
+        appSettings.setIncludeStarterDeck(include)
     }
 
     fun resetProgress(onDone: () -> Unit) {
@@ -122,10 +155,11 @@ private enum class DeckFilter(val label: String) {
 @Composable
 fun SpanishDeckRoute(
     repository: SpanishVocabRepository,
+    appSettings: AppSettings,
     onBack: () -> Unit,
     onStartReview: (practiceAhead: Boolean) -> Unit,
 ) {
-    val vm = viewModel(key = "spanish-srs-deck") { SpanishDeckViewModel(repository) }
+    val vm = viewModel(key = "spanish-srs-deck") { SpanishDeckViewModel(repository, appSettings) }
     val state by vm.state.collectAsState()
     val tts = rememberSpanishTts()
     val snackbar = remember { SnackbarHostState() }
@@ -144,7 +178,8 @@ fun SpanishDeckRoute(
                 item.displaySpanish.contains(needle, ignoreCase = true) ||
                 item.germanTranslation.contains(needle, ignoreCase = true) ||
                 item.englishTranslation.orEmpty().contains(needle, ignoreCase = true) ||
-                item.genderRuleHint.orEmpty().contains(needle, ignoreCase = true)
+                item.genderRuleHint.orEmpty().contains(needle, ignoreCase = true) ||
+                item.unitLabel.contains(needle, ignoreCase = true)
             val matchesFilter = when (filter) {
                 DeckFilter.ALL -> true
                 DeckFilter.DUE -> FsrsScheduler.isDue(item.srsState, now)
@@ -162,13 +197,13 @@ fun SpanishDeckRoute(
     if (confirmReset) {
         ConfirmDialog(
             title = "Reset Spanish SRS progress?",
-            body = "All 20 nouns will return to Stage 1 as unseen cards sorted by frequency rank.",
+            body = "All SRS intervals across your units and the starter deck will return to Stage 1.",
             confirmLabel = "Reset",
             destructive = true,
             onConfirm = {
                 confirmReset = false
                 vm.resetProgress {
-                    scope.launch { snackbar.showSnackbar("Spanish SRS deck reset") }
+                    scope.launch { snackbar.showSnackbar("Spanish SRS progress reset") }
                 }
             },
             onDismiss = { confirmReset = false },
@@ -219,6 +254,8 @@ fun SpanishDeckRoute(
             item {
                 DailySessionOverviewCard(
                     plan = state.dailyPlan,
+                    scopeSummary = state.resolvedScope.summaryLabel,
+                    totalActiveCards = state.items.size,
                     stage1Count = stage1Count,
                     stage2Count = stage2Count,
                     stage3Count = stage3Count,
@@ -228,12 +265,23 @@ fun SpanishDeckRoute(
             }
 
             item {
+                StudiedUpToScopeCard(
+                    scope = state.scope,
+                    resolved = state.resolvedScope,
+                    onSelectUpToUnit = { vm.setStudiedUpToUnit(it) },
+                    onSelectMode = { vm.setScopeMode(it) },
+                    onToggleCustomUnit = { vm.toggleCustomUnit(it) },
+                    onToggleStarterDeck = { vm.setIncludeStarterDeck(it) },
+                )
+            }
+
+            item {
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
-                    placeholder = { Text("Search Spanish, German, or gender rules") },
+                    placeholder = { Text("Search Spanish, German, unit, or rules") },
                     leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                     trailingIcon = {
                         if (query.isNotEmpty()) {
@@ -261,12 +309,20 @@ fun SpanishDeckRoute(
             if (filteredItems.isEmpty()) {
                 item {
                     EmptyMessage(
-                        title = "No matching words",
-                        body = "Try another filter or clear your search query.",
-                        actionLabel = "Show all",
+                        title = if (state.items.isEmpty()) "No units selected" else "No matching words",
+                        body = if (state.items.isEmpty()) {
+                            "Select at least one studied unit or enable the Starter Deck above."
+                        } else {
+                            "Try another filter or clear your search query."
+                        },
+                        actionLabel = if (state.items.isEmpty()) "Enable Starter Deck" else "Show all",
                         onAction = {
-                            query = ""
-                            filter = DeckFilter.ALL
+                            if (state.items.isEmpty()) {
+                                vm.setIncludeStarterDeck(true)
+                            } else {
+                                query = ""
+                                filter = DeckFilter.ALL
+                            }
                         },
                     )
                 }
@@ -283,9 +339,194 @@ fun SpanishDeckRoute(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun StudiedUpToScopeCard(
+    scope: DailyStudyScope,
+    resolved: ResolvedStudyScope,
+    onSelectUpToUnit: (String?) -> Unit,
+    onSelectMode: (StudyScopeMode) -> Unit,
+    onToggleCustomUnit: (String) -> Unit,
+    onToggleStarterDeck: (Boolean) -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Studied Up To",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = resolved.summaryLabel,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+
+                if (resolved.orderedUnits.size >= 2) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        FilterChip(
+                            selected = scope.mode == StudyScopeMode.UP_TO_UNIT,
+                            onClick = { onSelectMode(StudyScopeMode.UP_TO_UNIT) },
+                            label = { Text("Up to", style = MaterialTheme.typography.labelSmall) },
+                        )
+                        FilterChip(
+                            selected = scope.mode == StudyScopeMode.CUSTOM_UNITS,
+                            onClick = { onSelectMode(StudyScopeMode.CUSTOM_UNITS) },
+                            label = { Text("Pick", style = MaterialTheme.typography.labelSmall) },
+                        )
+                    }
+                }
+            }
+
+            if (resolved.orderedUnits.isNotEmpty()) {
+                Text(
+                    text = if (scope.mode == StudyScopeMode.UP_TO_UNIT) {
+                        "Tap the furthest unit you've studied so far \u2014 later units stay excluded from your daily session."
+                    } else {
+                        "Tap individual units to include or exclude them from your daily session."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    resolved.orderedUnits.forEachIndexed { idx, library ->
+                        val included = library.set.id in resolved.includedUnitIds
+                        val isCutoff = scope.mode == StudyScopeMode.UP_TO_UNIT &&
+                            resolved.studiedUpToIndex == idx &&
+                            scope.studiedUpToSetId != null
+                        val playableCount = library.cards.count {
+                            it.languageA.isNotBlank() && it.languageB.isNotBlank()
+                        }
+
+                        Surface(
+                            onClick = {
+                                if (scope.mode == StudyScopeMode.UP_TO_UNIT) {
+                                    onSelectUpToUnit(library.set.id)
+                                } else {
+                                    onToggleCustomUnit(library.set.id)
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            color = when {
+                                isCutoff -> MaterialTheme.colorScheme.primaryContainer
+                                included -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                                else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                            },
+                            border = BorderStroke(
+                                width = if (isCutoff) 1.5.dp else 1.dp,
+                                color = when {
+                                    isCutoff -> MaterialTheme.colorScheme.primary
+                                    included -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)
+                                    else -> MaterialTheme.colorScheme.outlineVariant
+                                },
+                            ),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Icon(
+                                    imageVector = if (included) Icons.Filled.Check else Icons.Filled.Lock,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp),
+                                    tint = when {
+                                        isCutoff -> MaterialTheme.colorScheme.onPrimaryContainer
+                                        included -> MaterialTheme.colorScheme.onSecondaryContainer
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                                    },
+                                )
+                                Text(
+                                    text = "${library.set.title} ($playableCount)",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (isCutoff || included) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = when {
+                                        isCutoff -> MaterialTheme.colorScheme.onPrimaryContainer
+                                        included -> MaterialTheme.colorScheme.onSecondaryContainer
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (scope.mode == StudyScopeMode.UP_TO_UNIT && scope.studiedUpToSetId != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        TextButton(
+                            onClick = { onSelectUpToUnit(null) },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        ) {
+                            Text("Include all ${resolved.orderedUnits.size} units", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+            } else {
+                Text(
+                    text = "Import or create vocabulary units on the Home screen to include them here and pick how far you've studied.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(
+                        text = "Built-in Starter Deck (20 nouns)",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Text(
+                        text = "Standard -o/-a, cognates, Greek -ma, and el agua exceptions",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = resolved.includeStarterDeck,
+                    onCheckedChange = onToggleStarterDeck,
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun DailySessionOverviewCard(
     plan: DailySessionPlan,
+    scopeSummary: String,
+    totalActiveCards: Int,
     stage1Count: Int,
     stage2Count: Int,
     stage3Count: Int,
@@ -302,22 +543,16 @@ private fun DailySessionOverviewCard(
             modifier = Modifier.padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Daily FSRS Session",
-                        style = MaterialTheme.typography.titleLarge,
-                    )
-                    Text(
-                        text = "Capped at 20 due + 8 new (~10\u201315 min) \u00b7 New cards by frequency rank",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Daily FSRS Session",
+                    style = MaterialTheme.typography.titleLarge,
+                )
+                Text(
+                    text = "$scopeSummary \u00b7 $totalActiveCards active cards \u00b7 Capped at 20 due + 8 new",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
 
             Row(
@@ -353,7 +588,7 @@ private fun DailySessionOverviewCard(
                     Spacer(Modifier.width(6.dp))
                     Text("Start Daily Review (${plan.totalSessionCards} cards)")
                 }
-            } else {
+            } else if (totalActiveCards > 0) {
                 Text(
                     text = "All caught up for today! You can practice ahead anytime.",
                     style = MaterialTheme.typography.bodyMedium,
@@ -366,8 +601,14 @@ private fun DailySessionOverviewCard(
                 ) {
                     Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Practice Ahead (10 cards)")
+                    Text("Practice Ahead (${minOf(10, totalActiveCards)} cards)")
                 }
+            } else {
+                Text(
+                    text = "Select at least one studied unit below to start a daily session.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }
@@ -448,11 +689,19 @@ private fun VocabDeckRowCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
                 )
-                Text(
-                    text = "#${item.frequencyRank}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                ) {
+                    Text(
+                        text = item.unitLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
 
             if (!item.genderRuleHint.isNullOrBlank()) {
@@ -463,18 +712,28 @@ private fun VocabDeckRowCard(
                 )
             }
 
-            Text(
-                text = "${item.exampleSentence.spanish}  \u2022  ${item.exampleSentence.german}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            if (!item.contextNotes.isNullOrBlank()) {
+                Text(
+                    text = item.contextNotes,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
 
-            SentenceWordBreakdown(
-                glosses = item.exampleSentence.wordGlosses,
-                promptLanguage = GlossPromptLanguage.SPANISH_TO_GERMAN,
-                isRevealed = true,
-                resetKey = item.id,
-            )
+            if (item.hasExampleSentence) {
+                Text(
+                    text = "${item.exampleSentence.spanish}  \u2022  ${item.exampleSentence.german}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                SentenceWordBreakdown(
+                    glosses = item.exampleSentence.wordGlosses,
+                    promptLanguage = GlossPromptLanguage.SPANISH_TO_GERMAN,
+                    isRevealed = true,
+                    resetKey = item.id,
+                )
+            }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 

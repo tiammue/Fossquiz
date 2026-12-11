@@ -136,6 +136,9 @@ data class VocabItem(
     val frequencyRank: Int,
     val exampleSentence: ExampleSentence,
     val srsState: SrsState,
+    val sourceSetId: String? = null,
+    val sourceSetTitle: String? = null,
+    val contextNotes: String? = null,
 ) {
     init {
         require(lemma.isNotBlank()) { "VocabItem lemma must not be blank (id=$id)" }
@@ -150,6 +153,18 @@ data class VocabItem(
      */
     val displaySpanish: String
         get() = if (article != null) "${article.text} $lemma" else lemma
+
+    /**
+     * True when this item has a distinct full example sentence suitable for Stage 2 cloze
+     * and Stage 3 sentence production (as opposed to a standalone vocab card imported from a unit).
+     */
+    val hasExampleSentence: Boolean
+        get() = exampleSentence.spanish.isNotBlank() &&
+            exampleSentence.german.isNotBlank() &&
+            !exampleSentence.spanish.trim().equals(displaySpanish.trim(), ignoreCase = true)
+
+    val unitLabel: String
+        get() = sourceSetTitle?.takeIf { it.isNotBlank() } ?: "Starter Deck"
 
     /**
      * Identifies grammatical gender rule-breakers (e.g., Greek -ma/-pa/-ta masculine nouns,

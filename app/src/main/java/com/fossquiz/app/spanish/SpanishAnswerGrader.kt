@@ -226,13 +226,17 @@ object SpanishAnswerGrader {
 
     /**
      * Stage 3 — Production / Free Recall.
-     * Grades the full Spanish sentence produced from the German prompt,
+     * Grades the full Spanish sentence produced from the German prompt (or the canonical
+     * Spanish term when an imported unit card has no example sentence),
      * with accent leniency, meaning-changing accent detection, and article-lapse feedback.
      */
     fun gradeStage3Production(
         item: VocabItem,
         typedInput: String,
     ): GradeResult {
+        if (!item.hasExampleSentence) {
+            return gradeStage2Cloze(item, typedInput)
+        }
         val expectedSentence = item.exampleSentence.spanish
         val base = gradeTextComparison(
             userRaw = typedInput,

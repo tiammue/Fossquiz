@@ -268,6 +268,7 @@ fun FossquizNav(
                 composable(Routes.SpanishSrs) {
                     SpanishDeckRoute(
                         repository = spanishRepository,
+                        appSettings = appSettings,
                         onBack = { nav.popBackStack() },
                         onStartReview = { practiceAhead ->
                             nav.navigate(Routes.spanishReview(practiceAhead)) {

@@ -18,7 +18,7 @@ import com.fossquiz.app.spanish.SpanishVocabEntity
         CardStatEntity::class,
         SpanishVocabEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -136,13 +136,22 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE spanish_vocab ADD COLUMN sourceSetId TEXT")
+                db.execSQL("ALTER TABLE spanish_vocab ADD COLUMN sourceSetTitle TEXT")
+                db.execSQL("ALTER TABLE spanish_vocab ADD COLUMN contextNotes TEXT")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_spanish_vocab_sourceSetId ON spanish_vocab(sourceSetId)")
+            }
+        }
+
         fun create(context: Context): AppDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
                 AppDatabase::class.java,
                 "fossquiz.db",
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .fallbackToDestructiveMigration()
                 .build()
         }

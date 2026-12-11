@@ -88,7 +88,6 @@ import com.fossquiz.app.data.StreakInfo
 import com.fossquiz.app.data.StreakManager
 import com.fossquiz.app.data.StudyRepository
 import com.fossquiz.app.server.WebServerManager
-import com.fossquiz.app.spanish.SessionQueueBuilder
 import com.fossquiz.app.spanish.SpanishVocabRepository
 import com.fossquiz.app.ui.EmptyMessage
 import com.fossquiz.app.ui.LoadingBox
@@ -107,6 +106,7 @@ data class HomeState(
     val difficultCountBySet: Map<String, Int> = emptyMap(),
     val spanishDueCount: Int = 0,
     val spanishNewCount: Int = 0,
+    val spanishScopeLabel: String = "Starter Deck",
 )
 
 class HomeViewModel(
@@ -124,19 +124,19 @@ class HomeViewModel(
                 repository.observeLibrary(),
                 repository.observeHistory(),
                 repository.observeDifficultCards(null),
-                spanishRepository.observeItems(),
-            ) { sets, history, difficultCards, spanishItems ->
+                spanishRepository.observeScopedSnapshot(),
+            ) { sets, history, difficultCards, spanishSnapshot ->
                 val streak = StreakManager.calculate(history)
                 val difficultBySet = difficultCards.groupingBy { it.card.setId }.eachCount()
-                val spanishPlan = SessionQueueBuilder.buildDailySession(spanishItems)
                 HomeState(
                     loaded = true,
                     sets = sets,
                     streak = streak,
                     difficultTotal = difficultCards.size,
                     difficultCountBySet = difficultBySet,
-                    spanishDueCount = spanishPlan.dueCards.size,
-                    spanishNewCount = spanishPlan.newCards.size,
+                    spanishDueCount = spanishSnapshot.dailyPlan.dueCards.size,
+                    spanishNewCount = spanishSnapshot.dailyPlan.newCards.size,
+                    spanishScopeLabel = spanishSnapshot.resolvedScope.summaryLabel,
                 )
             }.collect { newState ->
                 _state.value = newState
@@ -591,9 +591,9 @@ fun HomeRoute(
                                     )
                                     Text(
                                         text = if (readyCount > 0) {
-                                            "${state.spanishDueCount} due \u00b7 ${state.spanishNewCount} new \u00b7 FSRS 3-stage articles & cloze"
+                                            "${state.spanishScopeLabel} \u00b7 ${state.spanishDueCount} due \u00b7 ${state.spanishNewCount} new"
                                         } else {
-                                            "All caught up \u00b7 Tap to browse deck or practice ahead"
+                                            "${state.spanishScopeLabel} \u00b7 All caught up \u00b7 Tap to adjust units"
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),

@@ -11,6 +11,7 @@ import kotlinx.serialization.json.Json
     indices = [
         Index("frequencyRank"),
         Index("dueDate"),
+        Index("sourceSetId"),
     ],
 )
 data class SpanishVocabEntity(
@@ -33,6 +34,9 @@ data class SpanishVocabEntity(
     val dueDate: String,
     val reps: Int,
     val lapses: Int,
+    val sourceSetId: String? = null,
+    val sourceSetTitle: String? = null,
+    val contextNotes: String? = null,
 ) {
     fun toVocabItem(): VocabItem {
         val parsedPos = PartOfSpeech.entries.firstOrNull { it.wireValue == pos } ?: PartOfSpeech.NOUN
@@ -66,6 +70,9 @@ data class SpanishVocabEntity(
                 reps = reps,
                 lapses = lapses,
             ),
+            sourceSetId = sourceSetId,
+            sourceSetTitle = sourceSetTitle,
+            contextNotes = contextNotes,
         )
     }
 
@@ -92,6 +99,9 @@ data class SpanishVocabEntity(
             dueDate = item.srsState.dueDate,
             reps = item.srsState.reps,
             lapses = item.srsState.lapses,
+            sourceSetId = item.sourceSetId,
+            sourceSetTitle = item.sourceSetTitle,
+            contextNotes = item.contextNotes,
         )
     }
 }

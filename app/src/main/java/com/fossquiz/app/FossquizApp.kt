@@ -26,10 +26,10 @@ class FossquizApp : Application() {
     override fun onCreate() {
         super.onCreate()
         val database = AppDatabase.create(this)
-        repository = StudyRepository(database, database.studyDao(), this)
-        spanishRepository = SpanishVocabRepository(database.spanishVocabDao(), repository)
-        updateChecker = UpdateChecker(this)
         appSettings = AppSettings(this)
+        repository = StudyRepository(database, database.studyDao(), this)
+        spanishRepository = SpanishVocabRepository(database.spanishVocabDao(), repository, appSettings)
+        updateChecker = UpdateChecker(this)
         aiSettingsManager = AiSettingsManager(this)
         aiClient = AiClient()
     }

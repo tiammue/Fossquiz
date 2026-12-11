@@ -137,20 +137,16 @@ fun SpanishReviewRoute(
     val inputFocusRequester = remember { FocusRequester() }
 
     LaunchedEffect(practiceAhead) {
-        repository.ensureSeeded()
-        val all = repository.getItems()
+        val snapshot = repository.getScopedSnapshot(
+            config = SessionConfig(maxDueCards = 20, maxNewCards = 8),
+        )
         val plan = if (practiceAhead) {
-            SessionQueueBuilder.buildPracticeAheadSession(all, limit = 10)
+            SessionQueueBuilder.buildPracticeAheadSession(snapshot.items, limit = 10)
         } else {
-            val daily = SessionQueueBuilder.buildDailySession(
-                allItems = all,
-                now = Instant.now(),
-                config = SessionConfig(maxDueCards = 20, maxNewCards = 8),
-            )
-            if (daily.queue.isEmpty()) {
-                SessionQueueBuilder.buildPracticeAheadSession(all, limit = 10)
+            if (snapshot.dailyPlan.queue.isEmpty() && snapshot.items.isNotEmpty()) {
+                SessionQueueBuilder.buildPracticeAheadSession(snapshot.items, limit = 10)
             } else {
-                daily
+                snapshot.dailyPlan
             }
         }
         queue.clear()
@@ -168,13 +164,18 @@ fun SpanishReviewRoute(
     val currentStage = currentItem?.reviewStage ?: ReviewStage.STAGE_1_ARTICLE_RECOGNITION
     val isRevealed = gradeResult != null
 
-    // Stage 2 & Stage 3: play full-sentence Spanish audio immediately upon reveal
+    // Stage 2 & Stage 3: play Spanish audio immediately upon reveal
     LaunchedEffect(currentEntry?.uid, isRevealed) {
         if (isRevealed && currentItem != null) {
             if (currentStage == ReviewStage.STAGE_2_CONTEXTUAL_CLOZE ||
                 currentStage == ReviewStage.STAGE_3_FREE_PRODUCTION
             ) {
-                tts.speak(currentItem.exampleSentence.spanish)
+                val speechText = if (currentItem.hasExampleSentence) {
+                    currentItem.exampleSentence.spanish
+                } else {
+                    currentItem.displaySpanish
+                }
+                tts.speak(speechText)
             }
             runCatching { screenFocusRequester.requestFocus() }
         } else if (!isRevealed && currentItem != null) {
@@ -185,10 +186,11 @@ fun SpanishReviewRoute(
     fun playCurrentAudio() {
         val item = currentItem ?: return
         val textToSpeak = when {
-            isRevealed && (currentStage == ReviewStage.STAGE_2_CONTEXTUAL_CLOZE ||
+            isRevealed && item.hasExampleSentence && (currentStage == ReviewStage.STAGE_2_CONTEXTUAL_CLOZE ||
                 currentStage == ReviewStage.STAGE_3_FREE_PRODUCTION) -> item.exampleSentence.spanish
             currentStage == ReviewStage.STAGE_1_ARTICLE_RECOGNITION -> item.displaySpanish
-            else -> item.exampleSentence.spanish
+            item.hasExampleSentence -> item.exampleSentence.spanish
+            else -> item.displaySpanish
         }
         tts.speak(textToSpeak)
     }
@@ -492,15 +494,29 @@ fun SpanishReviewRoute(
                                     Text(
                                         when (currentStage) {
                                             ReviewStage.STAGE_1_ARTICLE_RECOGNITION ->
-                                                if (selectedArticle != null) {
+                                                if (currentItem.pos != PartOfSpeech.NOUN) {
+                                                    "Type the Spanish answer"
+                                                } else if (selectedArticle != null) {
                                                     "Type noun (with '${selectedArticle!!.text}' selected) or full '${currentItem.article?.text ?: "el"} ...'"
                                                 } else {
                                                     "Select article above & type noun (e.g. el problema)"
                                                 }
                                             ReviewStage.STAGE_2_CONTEXTUAL_CLOZE ->
-                                                "Fill the blank (include article)"
+                                                if (currentItem.hasExampleSentence) {
+                                                    "Fill the blank (include article)"
+                                                } else if (currentItem.pos == PartOfSpeech.NOUN) {
+                                                    "Type article + noun in Spanish"
+                                                } else {
+                                                    "Type the Spanish phrase"
+                                                }
                                             ReviewStage.STAGE_3_FREE_PRODUCTION ->
-                                                "Type the full Spanish sentence"
+                                                if (currentItem.hasExampleSentence) {
+                                                    "Type the full Spanish sentence"
+                                                } else if (currentItem.pos == PartOfSpeech.NOUN) {
+                                                    "Produce article + noun from memory"
+                                                } else {
+                                                    "Produce the Spanish phrase from memory"
+                                                }
                                         },
                                     )
                                 },
@@ -599,13 +615,17 @@ private fun Stage1PromptCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "GERMAN \u2192 SPANISH (ARTICLE + NOUN)",
+                    text = if (item.pos == PartOfSpeech.NOUN) {
+                        "GERMAN \u2192 SPANISH (ARTICLE + NOUN)"
+                    } else {
+                        "GERMAN \u2192 SPANISH"
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary,
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
-                    text = "Rank #${item.frequencyRank}",
+                    text = item.unitLabel,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -685,44 +705,70 @@ private fun Stage2ClozePromptCard(
             modifier = Modifier.padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(
-                text = "COMPLETE THE CONTEXTUAL CLOZE",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.tertiary,
-                fontWeight = FontWeight.Bold,
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = if (item.hasExampleSentence) "COMPLETE THE CONTEXTUAL CLOZE" else "ACTIVE RECALL (TYPED)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.tertiary,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = item.unitLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
 
-            val primaryColor = MaterialTheme.colorScheme.primary
-            val secondaryColor = MaterialTheme.colorScheme.secondary
-            Text(
-                text = buildAnnotatedString {
-                    append(parts.beforeBlank)
-                    withStyle(
-                        SpanStyle(
-                            color = if (isRevealed) secondaryColor else primaryColor,
-                            fontWeight = FontWeight.Bold,
-                        ),
-                    ) {
-                        append(if (isRevealed) parts.target else "[ _____ ]")
-                    }
-                    append(parts.afterBlank)
-                },
-                style = MaterialTheme.typography.headlineSmall,
-                fontFamily = FontFamily.Serif,
-            )
+            if (item.hasExampleSentence) {
+                val primaryColor = MaterialTheme.colorScheme.primary
+                val secondaryColor = MaterialTheme.colorScheme.secondary
+                Text(
+                    text = buildAnnotatedString {
+                        append(parts.beforeBlank)
+                        withStyle(
+                            SpanStyle(
+                                color = if (isRevealed) secondaryColor else primaryColor,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                        ) {
+                            append(if (isRevealed) parts.target else "[ _____ ]")
+                        }
+                        append(parts.afterBlank)
+                    },
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontFamily = FontFamily.Serif,
+                )
 
-            Text(
-                text = item.exampleSentence.german,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+                Text(
+                    text = item.exampleSentence.german,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
 
-            SentenceWordBreakdown(
-                glosses = item.exampleSentence.wordGlosses,
-                promptLanguage = GlossPromptLanguage.SPANISH_TO_GERMAN,
-                isRevealed = isRevealed,
-                resetKey = entryUid,
-            )
+                SentenceWordBreakdown(
+                    glosses = item.exampleSentence.wordGlosses,
+                    promptLanguage = GlossPromptLanguage.SPANISH_TO_GERMAN,
+                    isRevealed = isRevealed,
+                    resetKey = entryUid,
+                )
+            } else {
+                Text(
+                    text = item.germanTranslation,
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontFamily = FontFamily.Serif,
+                )
+                if (!item.contextNotes.isNullOrBlank()) {
+                    Text(
+                        text = "Hint: ${item.contextNotes}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
 
             if (isRevealed) {
                 OutlinedButton(
@@ -731,7 +777,7 @@ private fun Stage2ClozePromptCard(
                 ) {
                     Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Replay Sentence [R]")
+                    Text(if (item.hasExampleSentence) "Replay Sentence [R]" else "Replay Spanish [R]")
                 }
             }
         }
@@ -755,31 +801,59 @@ private fun Stage3ProductionPromptCard(
             modifier = Modifier.padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(
-                text = "FREE PRODUCTION \u2014 TRANSLATE INTO SPANISH",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.secondary,
-                fontWeight = FontWeight.Bold,
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "FREE PRODUCTION \u2014 TRANSLATE INTO SPANISH",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.secondary,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = item.unitLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
 
-            Text(
-                text = item.exampleSentence.german,
-                style = MaterialTheme.typography.headlineSmall,
-                fontFamily = FontFamily.Serif,
-            )
+            if (item.hasExampleSentence) {
+                Text(
+                    text = item.exampleSentence.german,
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontFamily = FontFamily.Serif,
+                )
 
-            Text(
-                text = "Target concept: ${item.germanTranslation} (include article & agreement)",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+                Text(
+                    text = "Target concept: ${item.germanTranslation} (include article & agreement)",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
 
-            SentenceWordBreakdown(
-                glosses = item.exampleSentence.wordGlosses,
-                promptLanguage = GlossPromptLanguage.GERMAN_TO_SPANISH,
-                isRevealed = isRevealed,
-                resetKey = entryUid,
-            )
+                SentenceWordBreakdown(
+                    glosses = item.exampleSentence.wordGlosses,
+                    promptLanguage = GlossPromptLanguage.GERMAN_TO_SPANISH,
+                    isRevealed = isRevealed,
+                    resetKey = entryUid,
+                )
+            } else {
+                Text(
+                    text = item.germanTranslation,
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontFamily = FontFamily.Serif,
+                )
+                Text(
+                    text = if (item.pos == PartOfSpeech.NOUN) {
+                        "Produce the Spanish noun with its article from memory"
+                    } else {
+                        "Produce the Spanish expression from memory"
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
 
             if (isRevealed) {
                 OutlinedButton(
@@ -788,7 +862,7 @@ private fun Stage3ProductionPromptCard(
                 ) {
                     Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Replay Sentence [R]")
+                    Text(if (item.hasExampleSentence) "Replay Sentence [R]" else "Replay Spanish [R]")
                 }
             }
         }
@@ -1002,41 +1076,51 @@ private fun RevealFeedbackPanel(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = item.exampleSentence.spanish,
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = FontWeight.Medium,
-                    )
-                    Text(
-                        text = item.exampleSentence.german,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                OutlinedButton(
-                    onClick = onPlaySentence,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = "Listen to sentence", modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("R", style = MaterialTheme.typography.labelSmall)
-                }
+            if (!item.contextNotes.isNullOrBlank()) {
+                Text(
+                    text = item.contextNotes,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
 
-            SentenceWordBreakdown(
-                glosses = item.exampleSentence.wordGlosses,
-                promptLanguage = GlossPromptLanguage.SPANISH_TO_GERMAN,
-                isRevealed = true,
-                resetKey = "$entryUid-reveal",
-            )
+            if (item.hasExampleSentence) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = item.exampleSentence.spanish,
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Text(
+                            text = item.exampleSentence.german,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onPlaySentence,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = "Listen to sentence", modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("R", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+
+                SentenceWordBreakdown(
+                    glosses = item.exampleSentence.wordGlosses,
+                    promptLanguage = GlossPromptLanguage.SPANISH_TO_GERMAN,
+                    isRevealed = true,
+                    resetKey = "$entryUid-reveal",
+                )
+            }
         }
     }
 }
