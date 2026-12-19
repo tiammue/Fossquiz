@@ -45,7 +45,9 @@ import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Style
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Translate
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
@@ -67,6 +69,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -89,6 +92,8 @@ import com.fossquiz.app.data.StreakManager
 import com.fossquiz.app.data.StudyRepository
 import com.fossquiz.app.server.WebServerManager
 import com.fossquiz.app.spanish.SpanishVocabRepository
+import com.fossquiz.app.sync.SyncManager
+import com.fossquiz.app.sync.SyncSettingsManager
 import com.fossquiz.app.ui.EmptyMessage
 import com.fossquiz.app.ui.LoadingBox
 import com.fossquiz.app.ui.formatUpdated
@@ -163,6 +168,8 @@ private val Accents = listOf(
 fun HomeRoute(
     repository: StudyRepository,
     spanishRepository: SpanishVocabRepository,
+    syncSettingsManager: SyncSettingsManager,
+    syncManager: SyncManager,
     nav: NavHostController,
     onOpenSet: (String) -> Unit,
     onOpenSpanishSrs: () -> Unit,
@@ -178,6 +185,9 @@ fun HomeRoute(
     val vm = viewModel { HomeViewModel(repository, spanishRepository) }
     val state by vm.state.collectAsState()
     val serverState by WebServerManager.state.collectAsState()
+    val syncConfig by syncSettingsManager.config.collectAsState()
+    val syncUiState by syncManager.uiState.collectAsState()
+    val coroutineScope = rememberCoroutineScope()
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
     var query by remember { mutableStateOf("") }
@@ -399,6 +409,57 @@ fun HomeRoute(
                                             fontSize = 10.sp,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
+                                    }
+                                }
+                            }
+                            if (syncConfig.isConfigured) {
+                                Surface(
+                                    onClick = {
+                                        if (!syncUiState.isSyncing) {
+                                            coroutineScope.launch {
+                                                val res = syncManager.syncNow(forceFull = false)
+                                                snackbar.currentSnackbarData?.dismiss()
+                                                snackbar.showSnackbar(
+                                                    res.fold(
+                                                        onSuccess = { it },
+                                                        onFailure = { "Sync failed: ${it.message}" },
+                                                    ),
+                                                )
+                                            }
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        when {
+                                            syncUiState.lastError != null -> MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
+                                            syncUiState.lastSuccessAt > 0L -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)
+                                            else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                                        },
+                                    ),
+                                ) {
+                                    Box(
+                                        modifier = Modifier.padding(11.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        if (syncUiState.isSyncing) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(20.dp),
+                                                strokeWidth = 2.dp,
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Filled.Sync,
+                                                contentDescription = "Sync with server",
+                                                tint = when {
+                                                    syncUiState.lastError != null -> MaterialTheme.colorScheme.error
+                                                    syncUiState.lastSuccessAt > 0L -> MaterialTheme.colorScheme.secondary
+                                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                                },
+                                                modifier = Modifier.size(22.dp),
+                                            )
+                                        }
                                     }
                                 }
                             }

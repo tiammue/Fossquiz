@@ -13,6 +13,8 @@ class StudyRepository(
     private val dao: StudyDao,
     private val appContext: Context,
 ) {
+    @Volatile
+    var onLocalMutation: (() -> Unit)? = null
     fun observeLibrary(): Flow<List<LibrarySet>> {
         return combine(dao.observeSets(), dao.observeAllCards()) { sets, cards ->
             val bySet = cards.groupBy { it.setId }
@@ -43,28 +45,46 @@ class StudyRepository(
     }
 
     suspend fun save(set: StudySetEntity, cards: List<CardEntity>) {
+        val now = maxOf(set.updatedAt, System.currentTimeMillis())
+        val stampedSet = set.copy(updatedAt = now)
+        val stampedCards = cards.map { it.copy(updatedAt = now) }
         db.withTransaction {
-            dao.upsertSet(set)
-            val existingIds = dao.getCards(set.id).map { it.id }.toSet()
-            val keepIds = cards.map { it.id }.toSet()
+            dao.upsertSet(stampedSet)
+            dao.deleteTombstone("study_set", stampedSet.id)
+            val existingIds = dao.getCards(stampedSet.id).map { it.id }.toSet()
+            val keepIds = stampedCards.map { it.id }.toSet()
             for (removedId in existingIds - keepIds) {
                 dao.deleteCardById(removedId)
+                dao.upsertTombstone(SyncTombstoneEntity("card", removedId, now))
             }
-            if (cards.isNotEmpty()) dao.upsertCards(cards)
+            if (stampedCards.isNotEmpty()) {
+                dao.upsertCards(stampedCards)
+                for (card in stampedCards) {
+                    dao.deleteTombstone("card", card.id)
+                }
+            }
         }
+        onLocalMutation?.invoke()
     }
 
-    suspend fun updateCard(card: CardEntity) = dao.updateCard(card)
+    suspend fun updateCard(card: CardEntity) {
+        val stamped = card.copy(updatedAt = System.currentTimeMillis())
+        dao.updateCard(stamped)
+        onLocalMutation?.invoke()
+    }
 
     suspend fun deleteSet(id: String) {
+        val now = System.currentTimeMillis()
         db.withTransaction {
             dao.deleteCardsForSet(id)
             dao.deleteSetById(id)
+            dao.upsertTombstone(SyncTombstoneEntity("study_set", id, now))
         }
         FlashcardProgressManager.clearProgress(appContext, id)
         FlashcardProgressManager.clearLastStudiedIfMatches(appContext, id)
         StudyMistakesManager.clearSet(appContext, id)
         StreakWidgetProvider.notifyStreakChanged(appContext)
+        onLocalMutation?.invoke()
     }
 
     // Difficult words & card stats methods
@@ -104,7 +124,7 @@ class StudyRepository(
     }
 
     suspend fun recordCardResult(cardId: String, setId: String, correct: Boolean): CardStatEntity {
-        return db.withTransaction {
+        val result = db.withTransaction {
             val existing = dao.getCardStat(cardId)
             val updated = DifficultWordsPolicy.recordResult(
                 existing = existing,
@@ -115,6 +135,8 @@ class StudyRepository(
             dao.upsertCardStat(updated)
             updated
         }
+        onLocalMutation?.invoke()
+        return result
     }
 
     suspend fun recordBatchCardResults(results: List<Triple<String, String, Boolean>>) {
@@ -137,6 +159,7 @@ class StudyRepository(
             updatedList.addAll(cache.values.filterNotNull())
             if (updatedList.isNotEmpty()) dao.upsertCardStats(updatedList)
         }
+        onLocalMutation?.invoke()
     }
 
     suspend fun setCardDifficult(cardId: String, setId: String, difficult: Boolean) {
@@ -150,17 +173,23 @@ class StudyRepository(
             )
             dao.upsertCardStat(updated)
         }
+        onLocalMutation?.invoke()
     }
 
     suspend fun clearDifficultWords(setId: String? = null) {
+        val now = System.currentTimeMillis()
         if (setId != null) {
-            dao.clearDifficultFlagsForSet(setId)
+            dao.clearDifficultFlagsForSet(setId, now)
         } else {
-            dao.clearAllDifficultFlags()
+            dao.clearAllDifficultFlags(now)
         }
+        onLocalMutation?.invoke()
     }
 
-    suspend fun setBestMatch(id: String, millis: Long) = dao.updateBestMatch(id, millis)
+    suspend fun setBestMatch(id: String, millis: Long) {
+        dao.updateBestMatch(id, millis)
+        onLocalMutation?.invoke()
+    }
 
     // History methods
     fun observeHistory(setId: String? = null): Flow<List<StudySessionEntity>> {
@@ -170,31 +199,50 @@ class StudyRepository(
     suspend fun getAllSessions(): List<StudySessionEntity> = dao.getAllSessionsDirect()
 
     suspend fun logSession(session: StudySessionEntity) {
-        dao.insertSession(session)
+        val stamped = session.copy(updatedAt = maxOf(session.updatedAt, System.currentTimeMillis()))
+        db.withTransaction {
+            dao.insertSession(stamped)
+            dao.deleteTombstone("study_session", stamped.id)
+        }
         StreakWidgetProvider.notifyStreakChanged(appContext)
+        onLocalMutation?.invoke()
     }
 
     suspend fun getSession(id: String): StudySessionEntity? = dao.getSession(id)
 
     suspend fun updateSessionScore(id: String, correctCount: Int, scorePercent: Int) {
-        dao.updateSessionScore(id, correctCount, scorePercent)
+        dao.updateSessionScore(id, correctCount, scorePercent, System.currentTimeMillis())
         StreakWidgetProvider.notifyStreakChanged(appContext)
+        onLocalMutation?.invoke()
     }
 
     suspend fun deleteSession(id: String) {
-        dao.deleteSessionById(id)
+        val now = System.currentTimeMillis()
+        db.withTransaction {
+            dao.deleteSessionById(id)
+            dao.upsertTombstone(SyncTombstoneEntity("study_session", id, now))
+        }
         StreakWidgetProvider.notifyStreakChanged(appContext)
+        onLocalMutation?.invoke()
     }
 
     suspend fun clearHistory() {
-        dao.clearAllSessions()
+        val now = System.currentTimeMillis()
+        db.withTransaction {
+            val all = dao.getAllSessionsDirect()
+            for (s in all) {
+                dao.upsertTombstone(SyncTombstoneEntity("study_session", s.id, now))
+            }
+            dao.clearAllSessions()
+        }
         StreakWidgetProvider.notifyStreakChanged(appContext)
+        onLocalMutation?.invoke()
     }
 
     suspend fun importAll(sets: List<ImportedSet>): List<String> {
         if (sets.isEmpty()) return emptyList()
         val now = System.currentTimeMillis()
-        return db.withTransaction {
+        val ids = db.withTransaction {
             sets.mapIndexed { index, imported ->
                 val id = UUID.randomUUID().toString()
                 val stamp = now + index
@@ -215,6 +263,7 @@ class StudyRepository(
                         languageB = card.languageB.trim(),
                         notes = card.notes.trim(),
                         position = position,
+                        updatedAt = stamp,
                     )
                 }
                 dao.upsertSet(entity)
@@ -222,6 +271,8 @@ class StudyRepository(
                 id
             }
         }
+        onLocalMutation?.invoke()
+        return ids
     }
 
     suspend fun seedSampleIfEmpty() {

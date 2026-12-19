@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.ExpandLess
@@ -49,6 +50,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -76,10 +78,15 @@ import com.fossquiz.app.ai.AiSettingsManager
 import com.fossquiz.app.data.AppSettings
 import com.fossquiz.app.data.ThemeMode
 import com.fossquiz.app.server.WebServerManager
+import com.fossquiz.app.sync.SyncManager
+import com.fossquiz.app.sync.SyncSettingsManager
 import com.fossquiz.app.ui.AppScaffold
 import com.fossquiz.app.ui.update.UpdateSection
 import com.fossquiz.app.update.UpdateChecker
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -87,15 +94,28 @@ fun SettingsRoute(
     appSettings: AppSettings,
     aiSettingsManager: AiSettingsManager,
     aiClient: AiClient,
+    syncSettingsManager: SyncSettingsManager,
+    syncManager: SyncManager,
     updateChecker: UpdateChecker,
     onBack: () -> Unit,
     onWebServer: () -> Unit,
 ) {
     val themeMode by appSettings.themeMode.collectAsState()
     val savedAiConfig by aiSettingsManager.config.collectAsState()
+    val savedSyncConfig by syncSettingsManager.config.collectAsState()
+    val syncUiState by syncManager.uiState.collectAsState()
     val serverState by WebServerManager.state.collectAsState()
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+
+    var syncServerUrl by remember(savedSyncConfig.serverUrl) { mutableStateOf(savedSyncConfig.serverUrl) }
+    var syncToken by remember(savedSyncConfig.syncToken) { mutableStateOf(savedSyncConfig.syncToken) }
+    var syncPassword by remember { mutableStateOf("") }
+    var syncUsePassword by remember { mutableStateOf(savedSyncConfig.syncToken.isBlank()) }
+    var syncAutoEnabled by remember(savedSyncConfig.autoSyncEnabled) { mutableStateOf(savedSyncConfig.autoSyncEnabled) }
+    var showSyncToken by remember { mutableStateOf(false) }
+    var syncTesting by remember { mutableStateOf(false) }
+    var syncBanner by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
 
     var selectedPreset by remember(savedAiConfig.providerId) {
         mutableStateOf(savedAiConfig.preset)
@@ -148,6 +168,280 @@ fun SettingsRoute(
                 ),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            // 0. Server & PWA Sync
+            SettingsCard(
+                icon = Icons.Filled.CloudSync,
+                title = "Server & PWA Sync",
+                subtitle = if (savedSyncConfig.isConfigured) {
+                    val lastText = if (syncUiState.lastSuccessAt > 0L) {
+                        val fmt = SimpleDateFormat("MMM d, HH:mm", Locale.getDefault())
+                        "Last synced ${fmt.format(Date(syncUiState.lastSuccessAt))}"
+                    } else {
+                        "Connected · ${savedSyncConfig.serverUrl}"
+                    }
+                    syncUiState.lastSummary ?: lastText
+                } else {
+                    "Sync your sets, history, difficult words, and Spanish FSRS progress with a self-hosted Fossquiz PWA server."
+                },
+            ) {
+                OutlinedTextField(
+                    value = syncServerUrl,
+                    onValueChange = {
+                        syncServerUrl = it
+                        syncBanner = null
+                    },
+                    label = { Text("Server URL") },
+                    placeholder = { Text("https://quiz.example.com or http://192.168.1.50:3000") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        autoCorrectEnabled = false,
+                        keyboardType = KeyboardType.Uri,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilterChip(
+                        selected = !syncUsePassword,
+                        onClick = { syncUsePassword = false },
+                        label = { Text("Sync Token") },
+                    )
+                    FilterChip(
+                        selected = syncUsePassword,
+                        onClick = { syncUsePassword = true },
+                        label = { Text("Sign in with Password") },
+                    )
+                }
+
+                if (syncUsePassword) {
+                    OutlinedTextField(
+                        value = syncPassword,
+                        onValueChange = {
+                            syncPassword = it
+                            syncBanner = null
+                        },
+                        label = { Text("Server Password") },
+                        placeholder = { Text("Fetches and stores your Sync Token automatically") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(
+                            autoCorrectEnabled = false,
+                            keyboardType = KeyboardType.Password,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                    )
+                } else {
+                    OutlinedTextField(
+                        value = syncToken,
+                        onValueChange = {
+                            syncToken = it
+                            syncBanner = null
+                        },
+                        label = { Text("Sync Token") },
+                        placeholder = { Text("fq_... (copy from PWA Settings)") },
+                        singleLine = true,
+                        visualTransformation = if (showSyncToken) VisualTransformation.None else PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(
+                            autoCorrectEnabled = false,
+                            keyboardType = KeyboardType.Password,
+                        ),
+                        trailingIcon = {
+                            IconButton(onClick = { showSyncToken = !showSyncToken }) {
+                                Icon(
+                                    imageVector = if (showSyncToken) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                    contentDescription = if (showSyncToken) "Hide token" else "Show token",
+                                )
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Auto-sync changes", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "Automatically sync on app open and after edits or reviews",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = syncAutoEnabled,
+                        onCheckedChange = { enabled ->
+                            syncAutoEnabled = enabled
+                            if (savedSyncConfig.isConfigured) {
+                                syncSettingsManager.saveConnection(
+                                    serverUrl = savedSyncConfig.serverUrl,
+                                    syncToken = savedSyncConfig.syncToken,
+                                    autoSyncEnabled = enabled,
+                                )
+                            }
+                        },
+                    )
+                }
+
+                val activeSyncBanner = syncBanner
+                    ?: syncUiState.lastError?.let { false to it }
+                activeSyncBanner?.let { (ok, message) ->
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (ok) {
+                            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f)
+                        } else {
+                            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (ok) {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onErrorContainer
+                            },
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Button(
+                        onClick = {
+                            scope.launch {
+                                syncTesting = true
+                                syncBanner = null
+                                val tokenToSave = if (syncUsePassword) {
+                                    val loginRes = syncManager.loginWithPassword(syncServerUrl, syncPassword)
+                                    loginRes.fold(
+                                        onSuccess = { fetched ->
+                                            syncToken = fetched
+                                            syncPassword = ""
+                                            syncUsePassword = false
+                                            fetched
+                                        },
+                                        onFailure = { err ->
+                                            syncTesting = false
+                                            syncBanner = false to (err.message ?: "Login failed")
+                                            return@launch
+                                        },
+                                    )
+                                } else {
+                                    val testRes = syncManager.testConnection(syncServerUrl, syncToken)
+                                    if (testRes.isFailure) {
+                                        syncTesting = false
+                                        syncBanner = false to (testRes.exceptionOrNull()?.message ?: "Connection failed")
+                                        return@launch
+                                    }
+                                    syncToken.trim()
+                                }
+
+                                syncSettingsManager.saveConnection(
+                                    serverUrl = syncServerUrl,
+                                    syncToken = tokenToSave,
+                                    autoSyncEnabled = syncAutoEnabled,
+                                )
+                                val syncRes = syncManager.syncNow(forceFull = true)
+                                syncTesting = false
+                                syncBanner = syncRes.fold(
+                                    onSuccess = { true to "Connected & $it" },
+                                    onFailure = { false to (it.message ?: "Connected, but initial sync failed") },
+                                )
+                            }
+                        },
+                        enabled = !syncTesting && !syncUiState.isSyncing &&
+                            syncServerUrl.isNotBlank() &&
+                            (if (syncUsePassword) syncPassword.isNotBlank() else syncToken.isNotBlank()),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        if (syncTesting) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Connecting…")
+                        } else {
+                            Text(if (syncUsePassword) "Sign In & Sync" else "Connect & Sync")
+                        }
+                    }
+
+                    if (savedSyncConfig.isConfigured) {
+                        OutlinedButton(
+                            onClick = {
+                                scope.launch {
+                                    syncBanner = null
+                                    val res = syncManager.syncNow(forceFull = false)
+                                    syncBanner = res.fold(
+                                        onSuccess = { true to it },
+                                        onFailure = { false to (it.message ?: "Sync failed") },
+                                    )
+                                }
+                            },
+                            enabled = !syncTesting && !syncUiState.isSyncing,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            if (syncUiState.isSyncing) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Syncing…")
+                            } else {
+                                Text("Sync Now")
+                            }
+                        }
+                    }
+                }
+
+                if (savedSyncConfig.isConfigured) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        TextButton(
+                            onClick = {
+                                scope.launch {
+                                    syncBanner = null
+                                    val res = syncManager.syncNow(forceFull = true)
+                                    syncBanner = res.fold(
+                                        onSuccess = { true to "Full resync: $it" },
+                                        onFailure = { false to (it.message ?: "Full resync failed") },
+                                    )
+                                }
+                            },
+                            enabled = !syncUiState.isSyncing,
+                        ) {
+                            Text("Full Resync")
+                        }
+                        TextButton(
+                            onClick = {
+                                syncSettingsManager.disconnect()
+                                syncServerUrl = ""
+                                syncToken = ""
+                                syncPassword = ""
+                                syncBanner = null
+                                scope.launch {
+                                    snackbar.currentSnackbarData?.dismiss()
+                                    snackbar.showSnackbar("Disconnected from sync server")
+                                }
+                            },
+                        ) {
+                            Text("Disconnect", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+            }
+
             // 1. AI Assistant & API Key
             SettingsCard(
                 icon = Icons.Filled.AutoAwesome,

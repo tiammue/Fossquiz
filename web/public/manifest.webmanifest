@@ -1,0 +1,17 @@
+{
+  "name": "Fossquiz",
+  "short_name": "Fossquiz",
+  "description": "Offline-first vocabulary trainer & Spanish FSRS spaced repetition with Android sync",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F3EEE4",
+  "theme_color": "#C24E26",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

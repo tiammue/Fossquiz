@@ -7,6 +7,8 @@ import com.fossquiz.app.data.AppDatabase
 import com.fossquiz.app.data.AppSettings
 import com.fossquiz.app.data.StudyRepository
 import com.fossquiz.app.spanish.SpanishVocabRepository
+import com.fossquiz.app.sync.SyncManager
+import com.fossquiz.app.sync.SyncSettingsManager
 import com.fossquiz.app.update.UpdateChecker
 
 class FossquizApp : Application() {
@@ -22,6 +24,10 @@ class FossquizApp : Application() {
         private set
     lateinit var aiClient: AiClient
         private set
+    lateinit var syncSettingsManager: SyncSettingsManager
+        private set
+    lateinit var syncManager: SyncManager
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -32,5 +38,21 @@ class FossquizApp : Application() {
         updateChecker = UpdateChecker(this)
         aiSettingsManager = AiSettingsManager(this)
         aiClient = AiClient()
+        syncSettingsManager = SyncSettingsManager(this)
+        syncManager = SyncManager(
+            appContext = this,
+            db = database,
+            appSettings = appSettings,
+            settingsManager = syncSettingsManager,
+        )
+
+        val triggerAutoSync = { syncManager.scheduleAutoSync() }
+        repository.onLocalMutation = triggerAutoSync
+        spanishRepository.onLocalMutation = triggerAutoSync
+        appSettings.onScopeChanged = triggerAutoSync
+
+        if (syncSettingsManager.currentConfig().isConfigured) {
+            syncManager.scheduleAutoSync(delayMs = 500L)
+        }
     }
 }

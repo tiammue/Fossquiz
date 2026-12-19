@@ -28,6 +28,7 @@ object DifficultWordsPolicy {
                 consecutiveCorrect = nextConsecutive,
                 isDifficult = stillDifficult,
                 lastStudiedAt = now,
+                updatedAt = now,
             )
         } else {
             val nextFails = current.failCount + 1
@@ -39,6 +40,7 @@ object DifficultWordsPolicy {
                 isDifficult = nowDifficult,
                 lastFailedAt = now,
                 lastStudiedAt = now,
+                updatedAt = now,
             )
         }
     }
@@ -57,6 +59,7 @@ object DifficultWordsPolicy {
             consecutiveCorrect = if (difficult) 0 else current.consecutiveCorrect,
             lastFailedAt = if (difficult && current.lastFailedAt == 0L) now else current.lastFailedAt,
             lastStudiedAt = now,
+            updatedAt = now,
         )
     }
 }

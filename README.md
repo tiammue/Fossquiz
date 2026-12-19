@@ -4,7 +4,15 @@
 
 Offline Android vocabulary trainer with Language A / Language B / Notes cards, JSON import, local web server for computer study/upload, and study modes (flashcards, learn, match, test).
 
-## Web Server (Study & Upload from Computer)
+## Self-Hosted Server PWA & Bidirectional Sync
+
+On the `feat/server-pwa-sync` branch, Fossquiz also includes a self-hosted Node/TypeScript + SQLite server (`server/`) and an installable, offline-first Progressive Web App (`web/`) with full feature parity and bidirectional sync to the Android app:
+
+- **Syncs everything**: Study sets, cards, stars, personal best match times, Difficult Words stats, Study History & streaks, Spanish FSRS SRS progress, "Studied Up To" unit scope, and deletions.
+- **Offline-first**: Both the Android app (Room) and PWA (IndexedDB + Service Worker) work fully offline and sync automatically when reconnected.
+- **One-command Docker deployment**: `docker compose up -d --build` (see [server/README.md](server/README.md) for setup, HTTPS/Tailscale tips, and Android pairing instructions).
+
+## Local Web Server (Study & Upload from Computer)
 
 You can run a local web server directly on your phone:
 - Tap **Web Server** on the home screen.

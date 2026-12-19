@@ -13,6 +13,9 @@ interface StudyDao {
     @Query("SELECT * FROM study_sets ORDER BY updatedAt DESC")
     fun observeSets(): Flow<List<StudySetEntity>>
 
+    @Query("SELECT * FROM study_sets ORDER BY updatedAt DESC")
+    suspend fun getAllSetsDirect(): List<StudySetEntity>
+
     @Query("SELECT * FROM study_sets WHERE id = :id")
     fun observeSet(id: String): Flow<StudySetEntity?>
 
@@ -37,6 +40,12 @@ interface StudyDao {
     @Query("SELECT * FROM cards ORDER BY setId, position ASC")
     fun observeAllCards(): Flow<List<CardEntity>>
 
+    @Query("SELECT * FROM cards ORDER BY setId, position ASC")
+    suspend fun getAllCardsDirect(): List<CardEntity>
+
+    @Query("SELECT * FROM cards WHERE id = :cardId")
+    suspend fun getCard(cardId: String): CardEntity?
+
     @Upsert
     suspend fun upsertCards(cards: List<CardEntity>)
 
@@ -52,6 +61,9 @@ interface StudyDao {
     // Card performance & difficult words stats
     @Query("SELECT * FROM card_stats")
     fun observeAllCardStats(): Flow<List<CardStatEntity>>
+
+    @Query("SELECT * FROM card_stats")
+    suspend fun getAllCardStatsDirect(): List<CardStatEntity>
 
     @Query("SELECT * FROM card_stats WHERE setId = :setId")
     fun observeCardStatsForSet(setId: String): Flow<List<CardStatEntity>>
@@ -71,11 +83,11 @@ interface StudyDao {
     @Upsert
     suspend fun upsertCardStats(stats: List<CardStatEntity>)
 
-    @Query("UPDATE card_stats SET isDifficult = 0, consecutiveCorrect = 0 WHERE isDifficult = 1")
-    suspend fun clearAllDifficultFlags()
+    @Query("UPDATE card_stats SET isDifficult = 0, consecutiveCorrect = 0, lastStudiedAt = :now, updatedAt = :now WHERE isDifficult = 1")
+    suspend fun clearAllDifficultFlags(now: Long = System.currentTimeMillis())
 
-    @Query("UPDATE card_stats SET isDifficult = 0, consecutiveCorrect = 0 WHERE setId = :setId AND isDifficult = 1")
-    suspend fun clearDifficultFlagsForSet(setId: String)
+    @Query("UPDATE card_stats SET isDifficult = 0, consecutiveCorrect = 0, lastStudiedAt = :now, updatedAt = :now WHERE setId = :setId AND isDifficult = 1")
+    suspend fun clearDifficultFlagsForSet(setId: String, now: Long = System.currentTimeMillis())
 
     // History methods
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -99,6 +111,22 @@ interface StudyDao {
     @Query("DELETE FROM study_history")
     suspend fun clearAllSessions()
 
-    @Query("UPDATE study_history SET correctCount = :correctCount, scorePercent = :scorePercent WHERE id = :id")
-    suspend fun updateSessionScore(id: String, correctCount: Int, scorePercent: Int)
+    @Query("UPDATE study_history SET correctCount = :correctCount, scorePercent = :scorePercent, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun updateSessionScore(id: String, correctCount: Int, scorePercent: Int, updatedAt: Long = System.currentTimeMillis())
+
+    // Sync tombstones
+    @Query("SELECT * FROM sync_tombstones")
+    suspend fun getAllTombstones(): List<SyncTombstoneEntity>
+
+    @Query("SELECT * FROM sync_tombstones WHERE entityType = :entityType AND entityId = :entityId")
+    suspend fun getTombstone(entityType: String, entityId: String): SyncTombstoneEntity?
+
+    @Upsert
+    suspend fun upsertTombstone(tombstone: SyncTombstoneEntity)
+
+    @Upsert
+    suspend fun upsertTombstones(tombstones: List<SyncTombstoneEntity>)
+
+    @Query("DELETE FROM sync_tombstones WHERE entityType = :entityType AND entityId = :entityId")
+    suspend fun deleteTombstone(entityType: String, entityId: String)
 }

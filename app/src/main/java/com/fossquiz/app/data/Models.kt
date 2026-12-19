@@ -37,6 +37,7 @@ data class CardEntity(
     val notes: String = "",
     val position: Int,
     val starred: Boolean = false,
+    val updatedAt: Long = 0L,
 )
 
 @Entity(
@@ -56,6 +57,7 @@ data class StudySessionEntity(
     val scorePercent: Int,
     val timestamp: Long,
     val durationSeconds: Long = 0,
+    val updatedAt: Long = 0L,
 )
 
 @Entity(
@@ -82,6 +84,17 @@ data class CardStatEntity(
     val isDifficult: Boolean = false,
     val lastFailedAt: Long = 0,
     val lastStudiedAt: Long = 0,
+    val updatedAt: Long = 0L,
+)
+
+@Entity(
+    tableName = "sync_tombstones",
+    primaryKeys = ["entityType", "entityId"],
+)
+data class SyncTombstoneEntity(
+    val entityType: String, // "study_set", "card", "study_session", "spanish_vocab"
+    val entityId: String,
+    val deletedAt: Long,
 )
 
 data class DifficultCardItem(

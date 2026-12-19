@@ -22,6 +22,12 @@ interface SpanishVocabDao {
     @Upsert
     suspend fun upsertAll(items: List<SpanishVocabEntity>)
 
+    @Query("SELECT * FROM spanish_vocab WHERE id = :id")
+    suspend fun getById(id: String): SpanishVocabEntity?
+
+    @Query("DELETE FROM spanish_vocab WHERE id = :id")
+    suspend fun deleteById(id: String)
+
     @Query("DELETE FROM spanish_vocab")
     suspend fun clearAll()
 }

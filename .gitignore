@@ -17,4 +17,13 @@ keystore/
 *.keystore
 *.env
 credentials.env
+.env
 .kotlin/
+node_modules/
+server/dist/
+server/data/
+web/dist/
+*.db
+*.db-wal
+*.db-shm
+*.tsbuildinfo

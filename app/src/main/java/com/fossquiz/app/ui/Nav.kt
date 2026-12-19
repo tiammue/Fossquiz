@@ -19,6 +19,8 @@ import com.fossquiz.app.ai.AiSettingsManager
 import com.fossquiz.app.data.AppSettings
 import com.fossquiz.app.data.StudyRepository
 import com.fossquiz.app.spanish.SpanishVocabRepository
+import com.fossquiz.app.sync.SyncManager
+import com.fossquiz.app.sync.SyncSettingsManager
 import com.fossquiz.app.ui.basics.BasicsRoute
 import com.fossquiz.app.ui.basics.BasicsTopicRoute
 import com.fossquiz.app.ui.difficult.DifficultWordsRoute
@@ -90,6 +92,8 @@ fun FossquizNav(
     appSettings: AppSettings,
     aiSettingsManager: AiSettingsManager,
     aiClient: AiClient,
+    syncSettingsManager: SyncSettingsManager,
+    syncManager: SyncManager,
     startDestination: String = Routes.Home,
     openRoute: String? = null,
     onRouteConsumed: () -> Unit = {},
@@ -112,6 +116,8 @@ fun FossquizNav(
                     HomeRoute(
                         repository = repository,
                         spanishRepository = spanishRepository,
+                        syncSettingsManager = syncSettingsManager,
+                        syncManager = syncManager,
                         nav = nav,
                         onOpenSet = { id -> nav.openSet(id) },
                         onOpenSpanishSrs = {
@@ -298,6 +304,8 @@ fun FossquizNav(
                         appSettings = appSettings,
                         aiSettingsManager = aiSettingsManager,
                         aiClient = aiClient,
+                        syncSettingsManager = syncSettingsManager,
+                        syncManager = syncManager,
                         updateChecker = updateChecker,
                         onBack = { nav.popBackStack() },
                         onWebServer = {

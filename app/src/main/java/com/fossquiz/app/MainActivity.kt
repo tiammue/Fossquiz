@@ -64,6 +64,8 @@ class MainActivity : ComponentActivity() {
                     appSettings = app.appSettings,
                     aiSettingsManager = app.aiSettingsManager,
                     aiClient = app.aiClient,
+                    syncSettingsManager = app.syncSettingsManager,
+                    syncManager = app.syncManager,
                     startDestination = Routes.Home,
                     openRoute = pendingRoute,
                     onRouteConsumed = { pendingRoute = null },

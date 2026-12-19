@@ -23,6 +23,8 @@ class SpanishVocabRepository(
     private val studyRepository: StudyRepository,
     private val appSettings: AppSettings,
 ) {
+    @Volatile
+    var onLocalMutation: (() -> Unit)? = null
     fun observeItems(): Flow<List<VocabItem>> =
         dao.observeAll().map { rows -> rows.map { it.toVocabItem() } }
 
@@ -102,7 +104,8 @@ class SpanishVocabRepository(
             articleLapse = articleLapse,
         )
         val updated = item.copy(srsState = result.nextState)
-        dao.upsert(SpanishVocabEntity.fromVocabItem(updated))
+        dao.upsert(SpanishVocabEntity.fromVocabItem(updated, updatedAt = now.toEpochMilli()))
+        onLocalMutation?.invoke()
         return updated to result
     }
 
@@ -112,14 +115,17 @@ class SpanishVocabRepository(
     ): Pair<VocabItem, ScheduleResult> {
         val result = FsrsScheduler.fastTrackKnownCognate(item.srsState, now = now)
         val updated = item.copy(srsState = result.nextState)
-        dao.upsert(SpanishVocabEntity.fromVocabItem(updated))
+        dao.upsert(SpanishVocabEntity.fromVocabItem(updated, updatedAt = now.toEpochMilli()))
+        onLocalMutation?.invoke()
         return updated to result
     }
 
     suspend fun resetDeckProgress(now: Instant = Instant.now()) {
+        val stamp = now.toEpochMilli()
         val fresh = SpanishSeedData.defaultItems(now)
         dao.clearAll()
-        dao.upsertAll(fresh.map { SpanishVocabEntity.fromVocabItem(it) })
+        dao.upsertAll(fresh.map { SpanishVocabEntity.fromVocabItem(it, updatedAt = stamp) })
+        onLocalMutation?.invoke()
     }
 
     suspend fun logCompletedSession(

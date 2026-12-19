@@ -37,6 +37,7 @@ data class DailyStudyScope(
     val studiedUpToSetId: String? = null,
     val selectedSetIds: Set<String> = emptySet(),
     val includeStarterDeck: Boolean = true,
+    val updatedAt: Long = 0L,
 )
 
 class AppSettings(appContext: Context) {
@@ -49,6 +50,9 @@ class AppSettings(appContext: Context) {
 
     private val _dailyStudyScope = MutableStateFlow(loadDailyStudyScope())
     val dailyStudyScope: StateFlow<DailyStudyScope> = _dailyStudyScope.asStateFlow()
+
+    @Volatile
+    var onScopeChanged: (() -> Unit)? = null
 
     fun setThemeMode(mode: ThemeMode) {
         prefs.edit().putString(KEY_THEME_MODE, mode.id).apply()
@@ -90,15 +94,30 @@ class AppSettings(appContext: Context) {
         updateDailyStudyScope { it.copy(includeStarterDeck = include) }
     }
 
+    fun applySyncedDailyStudyScope(remote: DailyStudyScope) {
+        val current = _dailyStudyScope.value
+        if (remote.updatedAt <= current.updatedAt) return
+        prefs.edit()
+            .putString(KEY_SCOPE_MODE, remote.mode.id)
+            .putString(KEY_STUDIED_UP_TO_SET_ID, remote.studiedUpToSetId.orEmpty())
+            .putStringSet(KEY_CUSTOM_UNIT_IDS, remote.selectedSetIds)
+            .putBoolean(KEY_INCLUDE_STARTER_DECK, remote.includeStarterDeck)
+            .putLong(KEY_SCOPE_UPDATED_AT, remote.updatedAt)
+            .apply()
+        _dailyStudyScope.value = remote
+    }
+
     private fun updateDailyStudyScope(transform: (DailyStudyScope) -> DailyStudyScope) {
-        val updated = transform(_dailyStudyScope.value)
+        val updated = transform(_dailyStudyScope.value).copy(updatedAt = System.currentTimeMillis())
         prefs.edit()
             .putString(KEY_SCOPE_MODE, updated.mode.id)
             .putString(KEY_STUDIED_UP_TO_SET_ID, updated.studiedUpToSetId.orEmpty())
             .putStringSet(KEY_CUSTOM_UNIT_IDS, updated.selectedSetIds)
             .putBoolean(KEY_INCLUDE_STARTER_DECK, updated.includeStarterDeck)
+            .putLong(KEY_SCOPE_UPDATED_AT, updated.updatedAt)
             .apply()
         _dailyStudyScope.value = updated
+        onScopeChanged?.invoke()
     }
 
     private fun loadDailyStudyScope(): DailyStudyScope {
@@ -106,11 +125,13 @@ class AppSettings(appContext: Context) {
         val upTo = prefs.getString(KEY_STUDIED_UP_TO_SET_ID, null)?.takeIf { it.isNotBlank() }
         val customIds = prefs.getStringSet(KEY_CUSTOM_UNIT_IDS, emptySet()).orEmpty().toSet()
         val includeStarter = prefs.getBoolean(KEY_INCLUDE_STARTER_DECK, true)
+        val updatedAt = prefs.getLong(KEY_SCOPE_UPDATED_AT, 0L)
         return DailyStudyScope(
             mode = mode,
             studiedUpToSetId = upTo,
             selectedSetIds = customIds,
             includeStarterDeck = includeStarter,
+            updatedAt = updatedAt,
         )
     }
 
@@ -121,5 +142,6 @@ class AppSettings(appContext: Context) {
         private const val KEY_STUDIED_UP_TO_SET_ID = "daily_studied_up_to_set_id"
         private const val KEY_CUSTOM_UNIT_IDS = "daily_custom_unit_ids"
         private const val KEY_INCLUDE_STARTER_DECK = "daily_include_starter_deck"
+        private const val KEY_SCOPE_UPDATED_AT = "daily_scope_updated_at"
     }
 }
