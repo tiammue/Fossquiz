@@ -113,6 +113,10 @@ export class SyncEngine {
         }
       }
 
+      // Track device activity and prune ancient tombstones (> 180 days)
+      this.db.recordDeviceSync(req.clientId, req.deviceName, nowServer);
+      this.db.pruneOldTombstones(nowServer - 180 * 24 * 60 * 60 * 1000);
+
       return nowServer;
     });
 

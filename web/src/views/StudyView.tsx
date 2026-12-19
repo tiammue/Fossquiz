@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Check, RotateCw, Shuffle, X } from 'lucide-react';
+import { ArrowLeft, Check, RotateCw, Shuffle, Star, Volume2, X } from 'lucide-react';
 import { localDb } from '../db/localDb';
 import {
   buildQuizQuestions,
@@ -10,6 +10,7 @@ import {
   type QuizQuestion,
   type QuizTypeMode,
 } from '../domain/questions';
+import { speakText } from '../domain/tts';
 import type { Card, StudyMode } from '../types';
 
 interface Props {
@@ -126,11 +127,23 @@ const FlashcardRunner: React.FC<{
   const [idx, setIdx] = useState(0);
   const [flipped, setFlipped] = useState(false);
   const [reversed, setReversed] = useState(false);
+  const [starredOnly, setStarredOnly] = useState(false);
   const [grades, setGrades] = useState<Record<string, boolean>>({});
   const [finished, setFinished] = useState(false);
+  const [dragX, setDragX] = useState(0);
+  const touchStartX = useRef<number | null>(null);
   const startedAt = useRef(Date.now());
 
   const current = deck[idx];
+  const starredCount = useMemo(() => cards.filter((c) => c.starred).length, [cards]);
+
+  async function toggleCurrentStar() {
+    if (!current || !isRealSet) return;
+    const updated = await localDb.toggleCardStar(current.id);
+    if (updated) {
+      setDeck((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+    }
+  }
 
   async function grade(correct: boolean) {
     if (!current || finished) return;
@@ -163,7 +176,7 @@ const FlashcardRunner: React.FC<{
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if (finished) return;
+      if (finished || e.metaKey || e.ctrlKey) return;
       if (e.code === 'Space') {
         e.preventDefault();
         setFlipped((v) => !v);
@@ -171,6 +184,16 @@ const FlashcardRunner: React.FC<{
         void grade(false);
       } else if (e.key === '2') {
         void grade(true);
+      } else if ((e.key === 's' || e.key === 'S') && isRealSet) {
+        void toggleCurrentStar();
+      } else if ((e.key === 'a' || e.key === 'A') && current) {
+        const text = flipped
+          ? reversed ? current.languageA : current.languageB
+          : reversed ? current.languageB : current.languageA;
+        const lang = flipped
+          ? reversed ? languageAName : languageBName
+          : reversed ? languageBName : languageAName;
+        speakText(text, lang);
       } else if (e.key === 'ArrowLeft' && idx > 0) {
         setFlipped(false);
         setIdx(idx - 1);
@@ -233,7 +256,19 @@ const FlashcardRunner: React.FC<{
         <span style={{ fontWeight: 600, color: 'var(--ink-muted)' }}>
           Card {idx + 1} of {deck.length}
         </span>
-        <div className="row">
+        <div className="row" style={{ flexWrap: 'wrap' }}>
+          {starredCount > 0 && (
+            <button
+              className={`btn btn-sm ${starredOnly ? 'btn-primary' : 'btn-ghost'}`}
+              onClick={() => {
+                const next = !starredOnly;
+                setStarredOnly(next);
+                restart(next ? cards.filter((c) => c.starred) : cards);
+              }}
+            >
+              <Star size={14} fill={starredOnly ? 'currentColor' : 'none'} /> Starred ({starredCount})
+            </button>
+          )}
           <button className="btn btn-ghost btn-sm" onClick={() => setReversed((v) => !v)}>
             <RotateCw size={14} /> {reversed ? 'B → A' : 'A → B'}
           </button>
@@ -243,20 +278,91 @@ const FlashcardRunner: React.FC<{
         </div>
       </div>
 
-      <div className="fc-scene" onClick={() => setFlipped((v) => !v)}>
+      <div
+        className="fc-scene"
+        style={{
+          transform: dragX !== 0 ? `translateX(${dragX}px) rotate(${dragX * 0.03}deg)` : undefined,
+          transition: dragX === 0 ? 'transform 0.2s ease' : 'none',
+        }}
+        onTouchStart={(e) => {
+          touchStartX.current = e.touches[0]?.clientX ?? null;
+        }}
+        onTouchMove={(e) => {
+          if (touchStartX.current === null) return;
+          const dx = (e.touches[0]?.clientX ?? 0) - touchStartX.current;
+          setDragX(Math.max(-130, Math.min(130, dx)));
+        }}
+        onTouchEnd={() => {
+          if (dragX > 75) void grade(true);
+          else if (dragX < -75) void grade(false);
+          touchStartX.current = null;
+          setDragX(0);
+        }}
+        onClick={() => setFlipped((v) => !v)}
+      >
         <div className={`fc-card ${flipped ? 'flipped' : ''}`}>
           <div className="fc-face">
-            <span className="badge">{frontLang}</span>
+            <div className="row-between" style={{ width: '100%' }}>
+              <span className="badge">{frontLang}</span>
+              <div className="row" onClick={(e) => e.stopPropagation()}>
+                <button
+                  className="btn btn-ghost btn-sm"
+                  title="Listen (A)"
+                  onClick={() => speakText(frontText, frontLang)}
+                >
+                  <Volume2 size={16} />
+                </button>
+                {isRealSet && (
+                  <button
+                    className="btn btn-ghost btn-sm"
+                    title="Toggle star (S)"
+                    onClick={() => void toggleCurrentStar()}
+                  >
+                    <Star
+                      size={16}
+                      fill={current.starred ? 'var(--primary)' : 'none'}
+                      color={current.starred ? 'var(--primary)' : 'var(--ink-muted)'}
+                    />
+                  </button>
+                )}
+              </div>
+            </div>
             <div className="fc-word">{frontText}</div>
-            <span style={{ fontSize: '0.8rem', color: 'var(--ink-muted)' }}>Click or press Space to flip</span>
+            <span style={{ fontSize: '0.8rem', color: 'var(--ink-muted)' }}>
+              Space flip · Swipe or 1/2 grade · A listen
+            </span>
           </div>
           <div className="fc-face fc-back">
-            <span className="badge badge-secondary">{backLang}</span>
+            <div className="row-between" style={{ width: '100%' }}>
+              <span className="badge badge-secondary">{backLang}</span>
+              <div className="row" onClick={(e) => e.stopPropagation()}>
+                <button
+                  className="btn btn-ghost btn-sm"
+                  title="Listen (A)"
+                  onClick={() => speakText(backText, backLang)}
+                >
+                  <Volume2 size={16} />
+                </button>
+                {isRealSet && (
+                  <button
+                    className="btn btn-ghost btn-sm"
+                    title="Toggle star (S)"
+                    onClick={() => void toggleCurrentStar()}
+                  >
+                    <Star
+                      size={16}
+                      fill={current.starred ? 'var(--primary)' : 'none'}
+                      color={current.starred ? 'var(--primary)' : 'var(--ink-muted)'}
+                    />
+                  </button>
+                )}
+              </div>
+            </div>
             <div className="stack-sm">
               <div className="fc-word">{backText}</div>
               {current.notes && <p style={{ color: 'var(--ink-muted)', fontSize: '0.92rem' }}>{current.notes}</p>}
             </div>
-            <span style={{ fontSize: '0.8rem', color: 'var(--ink-muted)' }}>1 = Missed · 2 = Got it right</span>
+            <span style={{ fontSize: '0.8rem', color: 'var(--ink-muted)' }}>1 = Missed · 2 = Got it right · S = Star</span>
           </div>
         </div>
       </div>
@@ -766,7 +872,7 @@ const TestRunner: React.FC<{
 
       {q.kind === 'choice' && q.options ? (
         <div className="grid-2">
-          {q.options.map((opt) => (
+          {q.options.map((opt, optIdx) => (
             <button
               key={opt}
               className="btn btn-outline"
@@ -774,6 +880,7 @@ const TestRunner: React.FC<{
               disabled={Boolean(currentFeedback)}
               onClick={() => submit(opt, opt === q.answer)}
             >
+              <span className="badge" style={{ marginRight: 6 }}>{optIdx + 1}</span>
               {opt}
             </button>
           ))}

@@ -7,12 +7,14 @@ import { processVocabularyWithAi, testAiConnection } from './aiClient.js';
 import { AuthService } from './auth.js';
 import type { ServerConfig } from './config.js';
 import { FossquizDb } from './db.js';
+import { createRateLimiter, securityHeaders } from './security.js';
 import { defaultSpanishSeedItems } from './spanishSeedData.js';
 import { SyncEngine, SyncEventHub } from './sync.js';
 import type {
   AiConfigDTO,
   AiVocabAction,
   AiVocabCardInput,
+  BackupSnapshotDTO,
   DailyStudyScopeDTO,
   LautschriftTarget,
   SyncRequestPayload,
@@ -37,13 +39,16 @@ export function createFossquizServer(config: ServerConfig): FossquizServerContex
   const sync = new SyncEngine(db, hub);
 
   const app = express();
+  app.use(securityHeaders);
   app.use(
     cors({
       origin: config.corsOrigin === '*' ? true : config.corsOrigin.split(',').map((s) => s.trim()),
       credentials: true,
     }),
   );
-  app.use(express.json({ limit: '15mb' }));
+  app.use(express.json({ limit: '25mb' }));
+
+  const authRateLimit = createRateLimiter({ windowMs: 5 * 60 * 1000, maxAttempts: 20 });
 
   // =========================================================================
   // PUBLIC HEALTH & AUTH ENDPOINTS
@@ -69,7 +74,7 @@ export function createFossquizServer(config: ServerConfig): FossquizServerContex
   });
 
   /** First-run password setup (only allowed when no password has been set yet) */
-  app.post('/api/auth/setup', (req: Request, res: Response) => {
+  app.post('/api/auth/setup', authRateLimit, (req: Request, res: Response) => {
     if (auth.isPasswordConfigured()) {
       res.status(409).json({ error: 'Password is already configured. Sign in instead.' });
       return;
@@ -89,7 +94,7 @@ export function createFossquizServer(config: ServerConfig): FossquizServerContex
   });
 
   /** Sign in with either password OR sync token */
-  app.post('/api/auth/login', (req: Request, res: Response) => {
+  app.post('/api/auth/login', authRateLimit, (req: Request, res: Response) => {
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
     const token = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
 
@@ -137,6 +142,7 @@ export function createFossquizServer(config: ServerConfig): FossquizServerContex
       const payload = (req.body ?? {}) as SyncRequestPayload;
       const result = sync.processSync({
         clientId: String(payload.clientId ?? 'unknown'),
+        deviceName: typeof payload.deviceName === 'string' ? payload.deviceName.slice(0, 80) : undefined,
         lastSyncAt: Number(payload.lastSyncAt ?? 0),
         changes: payload.changes ?? {},
       });
@@ -150,6 +156,46 @@ export function createFossquizServer(config: ServerConfig): FossquizServerContex
     const clientId = String(req.query.clientId ?? '');
     const connId = crypto.randomUUID();
     hub.subscribe(connId, clientId, res);
+  });
+
+  app.get('/api/sync/devices', auth.requireAuth, (_req: Request, res: Response) => {
+    res.json({ devices: db.listSyncDevices() });
+  });
+
+  app.delete('/api/sync/devices/:clientId', auth.requireAuth, (req: Request, res: Response) => {
+    db.removeSyncDevice(String(req.params.clientId));
+    res.json({ ok: true });
+  });
+
+  app.get('/api/stats', auth.requireAuth, (_req: Request, res: Response) => {
+    res.json(db.getServerStats());
+  });
+
+  app.get('/api/backup/export', auth.requireAuth, (_req: Request, res: Response) => {
+    const backup = db.exportFullBackup();
+    const dateStamp = new Date(backup.exportedAt).toISOString().slice(0, 10);
+    res.setHeader('Content-Disposition', `attachment; filename="fossquiz-backup-${dateStamp}.json"`);
+    res.type('application/json').send(JSON.stringify(backup, null, 2));
+  });
+
+  app.post('/api/backup/import', auth.requireAuth, (req: Request, res: Response) => {
+    try {
+      const body = (req.body ?? {}) as Partial<BackupSnapshotDTO>;
+      const changes = body.changes;
+      if (!changes || typeof changes !== 'object') {
+        res.status(400).json({ error: 'Invalid backup file: missing "changes" object.' });
+        return;
+      }
+      const result = sync.processSync({
+        clientId: 'backup-restore',
+        deviceName: 'Backup Restore',
+        lastSyncAt: 0,
+        changes,
+      });
+      res.json({ ok: true, applied: result.stats.applied, serverTime: result.serverTime });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Backup restore failed' });
+    }
   });
 
   // =========================================================================

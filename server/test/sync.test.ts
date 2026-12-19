@@ -249,4 +249,60 @@ describe('Fossquiz Sync Server', () => {
     assert.equal(updatedStarter?.reps, 1);
     assert.equal(updatedStarter?.stability, 3.17);
   });
+
+  it('tracks synced devices, exposes server stats, and supports full backup export & restore', async () => {
+    const devSync = await api('/api/sync', {
+      method: 'POST',
+      body: JSON.stringify({
+        clientId: 'android-pixel8',
+        deviceName: 'Google Pixel 8',
+        lastSyncAt: 0,
+        changes: {},
+      }),
+    });
+    assert.equal(devSync.status, 200);
+
+    const devicesRes = await api('/api/sync/devices');
+    assert.equal(devicesRes.status, 200);
+    const pixel = devicesRes.data.devices.find((d: { clientId: string }) => d.clientId === 'android-pixel8');
+    assert.ok(pixel);
+    assert.equal(pixel.deviceName, 'Google Pixel 8');
+    assert.equal(pixel.platform, 'android');
+
+    const statsRes = await api('/api/stats');
+    assert.equal(statsRes.status, 200);
+    assert.ok(statsRes.data.setsCount >= 1);
+    assert.ok(statsRes.data.spanishVocabCount >= 20);
+
+    const backupRes = await api('/api/backup/export');
+    assert.equal(backupRes.status, 200);
+    assert.equal(backupRes.data.format, 'fossquiz-backup-v1');
+    assert.ok(Array.isArray(backupRes.data.changes.sets));
+
+    // Restore into a fresh in-memory server instance
+    const freshCtx = createFossquizServer(
+      loadConfig({ port: 0, dbPath: ':memory:', password: 'p2', syncToken: 'fq_restore_tok' }),
+    );
+    const freshSrv = await new Promise<http.Server>((resolve) => {
+      const s = freshCtx.app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+    try {
+      const port = (freshSrv.address() as AddressInfo).port;
+      const restoreRes = await fetch(`http://127.0.0.1:${port}/api/backup/import`, {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer fq_restore_tok',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(backupRes.data),
+      });
+      assert.equal(restoreRes.status, 200);
+      const restoreJson = (await restoreRes.json()) as { ok: boolean; applied: { sets: number } };
+      assert.equal(restoreJson.ok, true);
+      assert.equal(restoreJson.applied.sets, 1);
+    } finally {
+      await new Promise<void>((resolve) => freshSrv.close(() => resolve()));
+      freshCtx.db.close();
+    }
+  });
 });

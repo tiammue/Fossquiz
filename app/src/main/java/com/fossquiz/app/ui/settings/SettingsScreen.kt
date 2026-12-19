@@ -63,6 +63,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -79,6 +80,7 @@ import com.fossquiz.app.data.AppSettings
 import com.fossquiz.app.data.ThemeMode
 import com.fossquiz.app.server.WebServerManager
 import com.fossquiz.app.sync.SyncManager
+import com.fossquiz.app.sync.SyncPairingUri
 import com.fossquiz.app.sync.SyncSettingsManager
 import com.fossquiz.app.ui.AppScaffold
 import com.fossquiz.app.ui.update.UpdateSection
@@ -107,6 +109,7 @@ fun SettingsRoute(
     val serverState by WebServerManager.state.collectAsState()
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val clipboard = LocalClipboardManager.current
 
     var syncServerUrl by remember(savedSyncConfig.serverUrl) { mutableStateOf(savedSyncConfig.serverUrl) }
     var syncToken by remember(savedSyncConfig.syncToken) { mutableStateOf(savedSyncConfig.syncToken) }
@@ -213,8 +216,24 @@ fun SettingsRoute(
                     FilterChip(
                         selected = syncUsePassword,
                         onClick = { syncUsePassword = true },
-                        label = { Text("Sign in with Password") },
+                        label = { Text("Password") },
                     )
+                    TextButton(
+                        onClick = {
+                            val clip = clipboard.getText()?.text.orEmpty()
+                            val parsed = SyncPairingUri.parse(clip)
+                            if (parsed == null) {
+                                syncBanner = false to "Copy a fossquiz://pair link from the PWA Settings first."
+                            } else {
+                                syncServerUrl = parsed.first
+                                syncToken = parsed.second
+                                syncUsePassword = false
+                                syncBanner = true to "Pairing link loaded! Tap Connect & Sync."
+                            }
+                        },
+                    ) {
+                        Text("Paste Pair Link")
+                    }
                 }
 
                 if (syncUsePassword) {

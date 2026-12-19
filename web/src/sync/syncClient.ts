@@ -11,6 +11,52 @@ export interface SyncStatusState {
   authenticated: boolean;
   offlineOnlyMode: boolean;
   syncToken: string | null;
+  pendingMutations: number;
+}
+
+export interface SyncDeviceInfo {
+  clientId: string;
+  deviceName: string;
+  platform: 'android' | 'pwa' | 'other';
+  lastSyncAt: number;
+  syncCount: number;
+}
+
+export interface ServerStatsInfo {
+  setsCount: number;
+  cardsCount: number;
+  difficultCount: number;
+  sessionsCount: number;
+  spanishVocabCount: number;
+  tombstonesCount: number;
+  devicesCount: number;
+  dbSizeBytes: number;
+}
+
+function detectBrowserDeviceName(): string {
+  if (typeof navigator === 'undefined') return 'Web PWA';
+  const ua = navigator.userAgent;
+  const browser = ua.includes('Edg/')
+    ? 'Edge'
+    : ua.includes('Firefox/')
+      ? 'Firefox'
+      : ua.includes('Chrome/')
+        ? 'Chrome'
+        : ua.includes('Safari/')
+          ? 'Safari'
+          : 'Browser';
+  const os = ua.includes('Windows')
+    ? 'Windows'
+    : ua.includes('Mac OS X')
+      ? 'macOS'
+      : ua.includes('Android')
+        ? 'Android'
+        : ua.includes('iPhone') || ua.includes('iPad')
+          ? 'iOS'
+          : ua.includes('Linux')
+            ? 'Linux'
+            : 'Web';
+  return `${browser} on ${os}`;
 }
 
 const KEY_AUTH_TOKEN = 'fossquiz_auth_token';
@@ -40,6 +86,7 @@ class SyncClient {
     authenticated: Boolean(localStorage.getItem(KEY_AUTH_TOKEN)),
     offlineOnlyMode: localStorage.getItem(KEY_OFFLINE_ONLY) === '1',
     syncToken: localStorage.getItem(KEY_SYNC_TOKEN),
+    pendingMutations: 0,
   };
 
   private listeners = new Set<StatusListener>();
@@ -89,6 +136,7 @@ class SyncClient {
     });
 
     localDb.onLocalMutation(() => {
+      this.setState({ pendingMutations: this.state.pendingMutations + 1 });
       this.scheduleDebouncedSync();
     });
 
@@ -254,6 +302,7 @@ class SyncClient {
         method: 'POST',
         body: JSON.stringify({
           clientId: getOrCreateClientId(),
+          deviceName: detectBrowserDeviceName(),
           lastSyncAt: lastServerSync,
           changes: outgoing,
         }),
@@ -278,6 +327,7 @@ class SyncClient {
         lastSyncAt: data.serverTime,
         lastError: null,
         online: true,
+        pendingMutations: 0,
       });
       return true;
     } catch (err) {

@@ -123,6 +123,10 @@ class SpanishVocabRepository(
     suspend fun resetDeckProgress(now: Instant = Instant.now()) {
         val stamp = now.toEpochMilli()
         val fresh = SpanishSeedData.defaultItems(now)
+        val freshIds = fresh.map { it.id }.toSet()
+        val removedIds = dao.getAll().map { it.id }.filter { it !in freshIds }
+        studyRepository.recordSpanishVocabTombstones(removedIds, stamp)
+        studyRepository.clearSpanishVocabTombstones(freshIds.toList())
         dao.clearAll()
         dao.upsertAll(fresh.map { SpanishVocabEntity.fromVocabItem(it, updatedAt = stamp) })
         onLocalMutation?.invoke()

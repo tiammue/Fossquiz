@@ -53,6 +53,34 @@ export const HistoryView: React.FC<Props> = ({ sessions, library, onToast }) => 
 
   const trendPoints = useMemo(() => [...filtered].slice(0, 14).reverse(), [filtered]);
 
+  // 12-week (84 days) activity heatmap
+  const heatmapDays = useMemo(() => {
+    const out: Array<{ key: string; label: string; cards: number; sessions: number }> = [];
+    const now = new Date();
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const map = new Map<string, { cards: number; sessions: number }>();
+    for (const s of filtered) {
+      const d = new Date(s.timestamp);
+      const k = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+      const cur = map.get(k) ?? { cards: 0, sessions: 0 };
+      cur.cards += s.totalCount;
+      cur.sessions += 1;
+      map.set(k, cur);
+    }
+    for (let i = 83; i >= 0; i--) {
+      const dt = new Date(todayStart - i * 86400000);
+      const k = `${dt.getFullYear()}-${dt.getMonth()}-${dt.getDate()}`;
+      const val = map.get(k) ?? { cards: 0, sessions: 0 };
+      out.push({
+        key: k,
+        label: dt.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }),
+        cards: val.cards,
+        sessions: val.sessions,
+      });
+    }
+    return out;
+  }, [filtered]);
+
   async function handleClear() {
     if (!confirm('Clear all study history? Deletions will sync to Android.')) return;
     await localDb.clearHistory();
@@ -174,6 +202,47 @@ export const HistoryView: React.FC<Props> = ({ sessions, library, onToast }) => 
               <span className="badge badge-error">Missed: {totalWrong}</span>
             </div>
           </div>
+        </div>
+      </div>
+
+      {/* 12-Week Study Heatmap */}
+      <div className="card stack-sm">
+        <div className="row-between">
+          <h3>12-Week Consistency Heatmap</h3>
+          <span style={{ fontSize: '0.8rem', color: 'var(--ink-muted)' }}>Last 84 days</span>
+        </div>
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateRows: 'repeat(7, 14px)',
+            gridAutoFlow: 'column',
+            gap: 4,
+            overflowX: 'auto',
+            paddingBottom: 4,
+          }}
+        >
+          {heatmapDays.map((d) => {
+            const bg =
+              d.cards === 0
+                ? 'var(--surface-variant)'
+                : d.cards < 10
+                  ? 'color-mix(in srgb, var(--secondary) 35%, var(--surface))'
+                  : d.cards < 25
+                    ? 'color-mix(in srgb, var(--secondary) 68%, var(--surface))'
+                    : 'var(--secondary)';
+            return (
+              <div
+                key={d.key}
+                title={`${d.label}: ${d.cards} cards (${d.sessions} sessions)`}
+                style={{
+                  width: 14,
+                  height: 14,
+                  borderRadius: 3,
+                  background: bg,
+                }}
+              />
+            );
+          })}
         </div>
       </div>
 

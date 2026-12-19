@@ -65,6 +65,7 @@ class SyncModelsTest {
 
         val req = SyncRequestDto(
             clientId = "android-test",
+            deviceName = "Google Pixel 8",
             lastSyncAt = 0L,
             changes = SyncChangesDto(
                 sets = listOf(StudySetDto.fromEntity(set)),
@@ -76,12 +77,25 @@ class SyncModelsTest {
 
         val encoded = json.encodeToString(req)
         assertTrue(encoded.contains("\"clientId\":\"android-test\""))
+        assertTrue(encoded.contains("\"deviceName\":\"Google Pixel 8\""))
         assertTrue(encoded.contains("\"studiedUpToSetId\":\"set-1\""))
 
         val decoded = json.decodeFromString<SyncRequestDto>(encoded)
         assertEquals("set-1", decoded.changes.sets.single().id)
+        assertEquals("Google Pixel 8", decoded.deviceName)
         assertEquals(true, decoded.changes.cards.single().starred)
         assertEquals(StudyScopeMode.UP_TO_UNIT, decoded.changes.dailyStudyScope?.toDomain()?.mode)
         assertEquals("old-card", decoded.changes.tombstones.single().entityId)
+    }
+
+    @Test
+    fun `SyncPairingUri parses valid fossquiz pair deep link and rejects invalid inputs`() {
+        val link = "fossquiz://pair?url=https%3A%2F%2Fquiz.example.com%2F&token=fq_abc123"
+        val parsed = SyncPairingUri.parse(link)
+        assertEquals("https://quiz.example.com" to "fq_abc123", parsed)
+
+        assertEquals(null, SyncPairingUri.parse("https://quiz.example.com"))
+        assertEquals(null, SyncPairingUri.parse("fossquiz://pair?url=https://a.com"))
+        assertEquals(null, SyncPairingUri.parse(""))
     }
 }

@@ -103,8 +103,36 @@ export interface SyncChangesPayload {
 
 export interface SyncRequestPayload {
   clientId: string;
+  deviceName?: string;
   lastSyncAt: number;
   changes?: SyncChangesPayload;
+}
+
+export interface SyncDeviceDTO {
+  clientId: string;
+  deviceName: string;
+  platform: 'android' | 'pwa' | 'other';
+  lastSyncAt: number;
+  syncCount: number;
+}
+
+export interface ServerStatsDTO {
+  setsCount: number;
+  cardsCount: number;
+  difficultCount: number;
+  sessionsCount: number;
+  spanishVocabCount: number;
+  tombstonesCount: number;
+  devicesCount: number;
+  dbSizeBytes: number;
+}
+
+export interface BackupSnapshotDTO {
+  format: 'fossquiz-backup-v1';
+  exportedAt: number;
+  changes: Required<Omit<SyncChangesPayload, 'dailyStudyScope'>> & {
+    dailyStudyScope: DailyStudyScopeDTO | null;
+  };
 }
 
 export interface SyncCountBreakdown {

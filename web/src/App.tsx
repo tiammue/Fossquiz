@@ -8,11 +8,13 @@ import {
   Library,
   Moon,
   RefreshCw,
+  Search,
   Settings,
   Sun,
   Upload,
 } from 'lucide-react';
 import { AuthGate } from './components/AuthGate';
+import { CommandPalette } from './components/CommandPalette';
 import { localDb } from './db/localDb';
 import {
   adaptUnitsToSpanishVocab,
@@ -79,6 +81,7 @@ export const App: React.FC = () => {
   );
   const [toast, setToast] = useState<string | null>(null);
   const [installEvent, setInstallEvent] = useState<BeforeInstallPromptEvent | null>(null);
+  const [cmdOpen, setCmdOpen] = useState(false);
 
   // Local offline-first data state
   const [library, setLibrary] = useState<LibrarySet[]>([]);
@@ -130,11 +133,19 @@ export const App: React.FC = () => {
       e.preventDefault();
       setInstallEvent(e as BeforeInstallPromptEvent);
     };
+    const onGlobalKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCmdOpen((v) => !v);
+      }
+    };
     window.addEventListener('beforeinstallprompt', onInstallPrompt);
+    window.addEventListener('keydown', onGlobalKey);
     return () => {
       unsubSync();
       unsubDb();
       window.removeEventListener('beforeinstallprompt', onInstallPrompt);
+      window.removeEventListener('keydown', onGlobalKey);
     };
   }, [reloadLocal]);
 
@@ -254,6 +265,13 @@ export const App: React.FC = () => {
 
           <div className="topbar-right">
             <button
+              className="btn btn-ghost btn-sm"
+              onClick={() => setCmdOpen(true)}
+              title="Quick Search (Ctrl+K / ⌘K)"
+            >
+              <Search size={15} />
+            </button>
+            <button
               className={`sync-chip ${syncState.status}`}
               onClick={() => {
                 if (syncState.offlineOnlyMode) setRoute({ name: 'settings' });
@@ -271,11 +289,13 @@ export const App: React.FC = () => {
                   ? 'Offline'
                   : syncState.status === 'syncing'
                     ? 'Syncing'
-                    : syncState.status === 'synced'
-                      ? 'Synced'
-                      : syncState.status === 'error'
-                        ? 'Sync Err'
-                        : 'Sync'}
+                    : syncState.pendingMutations > 0
+                      ? `${syncState.pendingMutations} pending`
+                      : syncState.status === 'synced'
+                        ? 'Synced'
+                        : syncState.status === 'error'
+                          ? 'Sync Err'
+                          : 'Sync'}
               </span>
             </button>
 
@@ -454,6 +474,27 @@ export const App: React.FC = () => {
           })}
         </div>
       </nav>
+
+      <CommandPalette
+        open={cmdOpen}
+        onClose={() => setCmdOpen(false)}
+        library={library}
+        onSyncNow={() => {
+          void syncClient.syncNow(false);
+          showToast('Syncing with server…');
+        }}
+        onNavigate={(target, setId) => {
+          if (target === 'set' && setId) setRoute({ name: 'set', setId });
+          else if (target === 'edit') setRoute({ name: 'edit', setId: null });
+          else if (target === 'spanish') setRoute({ name: 'spanish' });
+          else if (target === 'difficult') setRoute({ name: 'difficult' });
+          else if (target === 'basics') setRoute({ name: 'basics' });
+          else if (target === 'history') setRoute({ name: 'history' });
+          else if (target === 'import') setRoute({ name: 'import' });
+          else if (target === 'settings') setRoute({ name: 'settings' });
+          else setRoute({ name: 'home' });
+        }}
+      />
 
       {toast && <div className="toast">{toast}</div>}
     </div>

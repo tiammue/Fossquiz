@@ -186,6 +186,17 @@ class StudyRepository(
         onLocalMutation?.invoke()
     }
 
+    suspend fun recordSpanishVocabTombstones(ids: List<String>, deletedAt: Long) {
+        if (ids.isEmpty()) return
+        dao.upsertTombstones(ids.map { SyncTombstoneEntity("spanish_vocab", it, deletedAt) })
+    }
+
+    suspend fun clearSpanishVocabTombstones(ids: List<String>) {
+        for (id in ids) {
+            dao.deleteTombstone("spanish_vocab", id)
+        }
+    }
+
     suspend fun setBestMatch(id: String, millis: Long) {
         dao.updateBestMatch(id, millis)
         onLocalMutation?.invoke()

@@ -7,7 +7,10 @@ Run Fossquiz anywhere as an installable, offline-first Progressive Web App (PWA)
 - **Single container / single SQLite file** (uses Node 24 built-in `node:sqlite`, zero native compilation required)
 - **Offline-first PWA**: Full parity with Android (Sets, Flashcards, Learn, Match, Test/Quiz, Multi-Unit Study, Difficult Words, Spanish FSRS SRS with "Studied Up To" unit scope, Basics & Grammar, History & Analytics, Import/Export, AI Assistant)
 - **Bidirectional Sync (`POST /api/sync`)**: Syncs Sets, Cards, Card Stats (Difficult Words), Study History, Spanish FSRS progress, Daily Study Scope, and deletions (via tombstones) between Android and any number of browser/PWA devices
-- **Live Push Updates**: Open PWA tabs refresh automatically via Server-Sent Events (`/api/sync/events`) whenever your Android app syncs
+- **One-Tap QR Pairing**: Open **Settings** in the PWA and point your Android camera at the QR code (`fossquiz://pair?...`) — Fossquiz opens and syncs automatically!
+- **Linked Devices & Full Backups**: Inspect synced devices, view SQLite stats, and export/restore complete server JSON backups from PWA Settings.
+- **Security Hardened**: Sliding-window rate limiting on login/setup endpoints, strict security headers, scrypt password hashing, and rotatable Bearer sync tokens.
+- **Live Push Updates**: Open PWA tabs refresh automatically via Server-Sent Events (`/api/sync/events`) whenever your Android app syncs; Android also auto-syncs on app resume.
 
 ## Quick Start with Docker
 

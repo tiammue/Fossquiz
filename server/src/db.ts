@@ -3,21 +3,26 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { defaultSpanishSeedItems } from './spanishSeedData.js';
 import type {
+  BackupSnapshotDTO,
   CardDTO,
   CardStatDTO,
   DailyStudyScopeDTO,
+  ServerStatsDTO,
   SpanishVocabDTO,
   StudySessionDTO,
   StudySetDTO,
+  SyncDeviceDTO,
   TombstoneDTO,
   TombstoneEntityType,
 } from './types.js';
 
 export class FossquizDb {
   public readonly sqlite: DatabaseSync;
+  public readonly dbPath: string;
   private lastServerTime = 0;
 
   constructor(dbPath: string) {
+    this.dbPath = dbPath;
     if (dbPath !== ':memory:') {
       fs.mkdirSync(path.dirname(dbPath), { recursive: true });
     }
@@ -167,6 +172,14 @@ export class FossquizDb {
         updatedAt INTEGER NOT NULL,
         serverModifiedAt INTEGER NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS sync_devices (
+        clientId TEXT NOT NULL PRIMARY KEY,
+        deviceName TEXT NOT NULL,
+        platform TEXT NOT NULL,
+        lastSyncAt INTEGER NOT NULL,
+        syncCount INTEGER NOT NULL DEFAULT 1
+      );
     `);
   }
 
@@ -305,6 +318,118 @@ export class FossquizDb {
     this.sqlite
       .prepare('DELETE FROM sync_tombstones WHERE entityType = ? AND entityId = ?')
       .run(entityType, entityId);
+  }
+
+  public pruneOldTombstones(olderThanMs: number): number {
+    const res = this.sqlite
+      .prepare('DELETE FROM sync_tombstones WHERE serverModifiedAt < ?')
+      .run(olderThanMs);
+    return Number(res.changes ?? 0);
+  }
+
+  // ---- Device tracking & stats & backups ----
+  public recordDeviceSync(clientId: string, deviceName?: string, now = Date.now()): void {
+    if (!clientId || clientId === 'unknown') return;
+    const lower = clientId.toLowerCase();
+    const platform: SyncDeviceDTO['platform'] = lower.startsWith('android')
+      ? 'android'
+      : lower.startsWith('pwa')
+        ? 'pwa'
+        : 'other';
+    const cleanName =
+      deviceName?.trim() ||
+      (platform === 'android' ? 'Android Device' : platform === 'pwa' ? 'Web Browser (PWA)' : clientId);
+
+    this.sqlite
+      .prepare(`
+        INSERT INTO sync_devices (clientId, deviceName, platform, lastSyncAt, syncCount)
+        VALUES (?, ?, ?, ?, 1)
+        ON CONFLICT(clientId) DO UPDATE SET
+          deviceName = excluded.deviceName,
+          platform = excluded.platform,
+          lastSyncAt = excluded.lastSyncAt,
+          syncCount = sync_devices.syncCount + 1
+      `)
+      .run(clientId, cleanName, platform, now);
+  }
+
+  public listSyncDevices(): SyncDeviceDTO[] {
+    return (
+      this.sqlite
+        .prepare('SELECT clientId, deviceName, platform, lastSyncAt, syncCount FROM sync_devices ORDER BY lastSyncAt DESC')
+        .all() as Record<string, unknown>[]
+    ).map((r) => ({
+      clientId: String(r.clientId),
+      deviceName: String(r.deviceName),
+      platform: (r.platform === 'android' || r.platform === 'pwa' ? r.platform : 'other') as SyncDeviceDTO['platform'],
+      lastSyncAt: Number(r.lastSyncAt),
+      syncCount: Number(r.syncCount),
+    }));
+  }
+
+  public removeSyncDevice(clientId: string): void {
+    this.sqlite.prepare('DELETE FROM sync_devices WHERE clientId = ?').run(clientId);
+  }
+
+  public getServerStats(): ServerStatsDTO {
+    const countOf = (sql: string) => Number((this.sqlite.prepare(sql).get() as { cnt: number }).cnt);
+    let dbSizeBytes = 0;
+    if (this.dbPath !== ':memory:' && fs.existsSync(this.dbPath)) {
+      try {
+        dbSizeBytes = fs.statSync(this.dbPath).size;
+      } catch {
+        dbSizeBytes = 0;
+      }
+    }
+    return {
+      setsCount: countOf('SELECT COUNT(*) as cnt FROM study_sets'),
+      cardsCount: countOf('SELECT COUNT(*) as cnt FROM cards'),
+      difficultCount: countOf('SELECT COUNT(*) as cnt FROM card_stats WHERE isDifficult = 1'),
+      sessionsCount: countOf('SELECT COUNT(*) as cnt FROM study_history'),
+      spanishVocabCount: countOf('SELECT COUNT(*) as cnt FROM spanish_vocab'),
+      tombstonesCount: countOf('SELECT COUNT(*) as cnt FROM sync_tombstones'),
+      devicesCount: countOf('SELECT COUNT(*) as cnt FROM sync_devices'),
+      dbSizeBytes,
+    };
+  }
+
+  public exportFullBackup(): BackupSnapshotDTO {
+    const sets = (
+      this.sqlite.prepare('SELECT * FROM study_sets ORDER BY updatedAt DESC').all() as Record<string, unknown>[]
+    ).map((r) => this.mapSet(r));
+    const cards = (
+      this.sqlite.prepare('SELECT * FROM cards ORDER BY setId, position ASC').all() as Record<string, unknown>[]
+    ).map((r) => this.mapCard(r));
+    const cardStats = (
+      this.sqlite.prepare('SELECT * FROM card_stats').all() as Record<string, unknown>[]
+    ).map((r) => this.mapCardStat(r));
+    const sessions = (
+      this.sqlite.prepare('SELECT * FROM study_history ORDER BY timestamp DESC').all() as Record<string, unknown>[]
+    ).map((r) => this.mapSession(r));
+    const spanishVocab = (
+      this.sqlite.prepare('SELECT * FROM spanish_vocab ORDER BY frequencyRank ASC').all() as Record<string, unknown>[]
+    ).map((r) => this.mapSpanishVocab(r));
+    const tombstones: TombstoneDTO[] = (
+      this.sqlite.prepare('SELECT entityType, entityId, deletedAt FROM sync_tombstones').all() as Record<string, unknown>[]
+    ).map((r) => ({
+      entityType: String(r.entityType) as TombstoneEntityType,
+      entityId: String(r.entityId),
+      deletedAt: Number(r.deletedAt),
+    }));
+
+    return {
+      format: 'fossquiz-backup-v1',
+      exportedAt: Date.now(),
+      changes: {
+        sets,
+        cards,
+        cardStats,
+        sessions,
+        spanishVocab,
+        dailyStudyScope: this.getDailyStudyScope(),
+        tombstones,
+      },
+    };
   }
 
   // ---- Row mappers ----

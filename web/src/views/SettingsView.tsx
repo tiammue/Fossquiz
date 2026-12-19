@@ -1,17 +1,29 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
+import QRCode from 'qrcode';
 import {
   CheckCircle2,
   Copy,
+  Database,
   Download,
   Eye,
   EyeOff,
+  HardDriveUpload,
+  KeyRound,
+  Laptop,
   LogOut,
+  QrCode,
   RefreshCw,
   RotateCw,
   Smartphone,
   Sparkles,
+  Trash2,
 } from 'lucide-react';
-import { syncClient, type SyncStatusState } from '../sync/syncClient';
+import {
+  syncClient,
+  type ServerStatsInfo,
+  type SyncDeviceInfo,
+  type SyncStatusState,
+} from '../sync/syncClient';
 import type { ThemeMode } from '../types';
 
 const AI_PRESETS = [
@@ -45,7 +57,19 @@ export const SettingsView: React.FC<Props> = ({
   onSignOut,
   onToast,
 }) => {
+  const defaultOrigin = typeof window !== 'undefined' ? window.location.origin : '';
+  const [pairingUrl, setPairingUrl] = useState(defaultOrigin);
   const [showToken, setShowToken] = useState(false);
+  const [showQr, setShowQr] = useState(true);
+  const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
+
+  const [devices, setDevices] = useState<SyncDeviceInfo[]>([]);
+  const [serverStats, setServerStats] = useState<ServerStatsInfo | null>(null);
+  const [backupBusy, setBackupBusy] = useState(false);
+
+  const [newPassword, setNewPassword] = useState('');
+  const [pwBusy, setPwBusy] = useState(false);
+
   const [aiProvider, setAiProvider] = useState('openai');
   const [aiBaseUrl, setAiBaseUrl] = useState('https://api.openai.com/v1');
   const [aiModel, setAiModel] = useState('gpt-4o-mini');
@@ -55,15 +79,45 @@ export const SettingsView: React.FC<Props> = ({
   const [aiMsg, setAiMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [aiBusy, setAiBusy] = useState(false);
 
-  const serverOrigin = typeof window !== 'undefined' ? window.location.origin : '';
+  const cleanPairingUrl = pairingUrl.trim().replace(/\/+$/, '');
+  const pairingLink =
+    syncState.syncToken && cleanPairingUrl
+      ? `fossquiz://pair?url=${encodeURIComponent(cleanPairingUrl)}&token=${encodeURIComponent(syncState.syncToken)}`
+      : '';
+
+  const isLocalhostUrl = /^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(cleanPairingUrl);
 
   useEffect(() => {
+    if (!pairingLink || !showQr) {
+      setQrDataUrl(null);
+      return;
+    }
+    void QRCode.toDataURL(pairingLink, {
+      width: 220,
+      margin: 2,
+      color: { dark: '#1C1915', light: '#FFFBF5' },
+    })
+      .then(setQrDataUrl)
+      .catch(() => setQrDataUrl(null));
+  }, [pairingLink, showQr]);
+
+  const loadServerMeta = useCallback(async () => {
     if (!syncState.authenticated || syncState.offlineOnlyMode) return;
-    void (async () => {
-      try {
-        const res = await syncClient.authFetch('/api/ai/config');
-        if (!res.ok) return;
-        const data = (await res.json()) as {
+    try {
+      const [devRes, statsRes, aiRes] = await Promise.all([
+        syncClient.authFetch('/api/sync/devices'),
+        syncClient.authFetch('/api/stats'),
+        syncClient.authFetch('/api/ai/config'),
+      ]);
+      if (devRes.ok) {
+        const d = (await devRes.json()) as { devices?: SyncDeviceInfo[] };
+        setDevices(d.devices ?? []);
+      }
+      if (statsRes.ok) {
+        setServerStats((await statsRes.json()) as ServerStatsInfo);
+      }
+      if (aiRes.ok) {
+        const data = (await aiRes.json()) as {
           providerId: string;
           baseUrl: string;
           model: string;
@@ -75,11 +129,79 @@ export const SettingsView: React.FC<Props> = ({
         setAiModel(data.model || '');
         setAiFormat(data.apiFormat || 'openai');
         setAiHasKey(Boolean(data.hasApiKey));
-      } catch {
-        // ignore offline
       }
-    })();
+    } catch {
+      // offline
+    }
   }, [syncState.authenticated, syncState.offlineOnlyMode]);
+
+  useEffect(() => {
+    void loadServerMeta();
+  }, [loadServerMeta, syncState.lastSyncAt]);
+
+  async function handleDownloadBackup() {
+    setBackupBusy(true);
+    try {
+      const res = await syncClient.authFetch('/api/backup/export');
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const text = await res.text();
+      const blob = new Blob([text], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `fossquiz-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      onToast('Downloaded full server backup');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Backup download failed');
+    } finally {
+      setBackupBusy(false);
+    }
+  }
+
+  async function handleRestoreBackup(file: File) {
+    setBackupBusy(true);
+    try {
+      const text = await file.text();
+      const res = await syncClient.authFetch('/api/backup/import', {
+        method: 'POST',
+        body: text,
+      });
+      const data = (await res.json()) as { ok?: boolean; error?: string };
+      if (!res.ok || !data.ok) throw new Error(data.error || 'Backup restore failed');
+      await syncClient.syncNow(true);
+      await loadServerMeta();
+      onToast('Backup restored and synced!');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Backup restore failed');
+    } finally {
+      setBackupBusy(false);
+    }
+  }
+
+  async function handleChangePassword(e: React.FormEvent) {
+    e.preventDefault();
+    if (newPassword.trim().length < 4) {
+      onToast('Password must be at least 4 characters');
+      return;
+    }
+    setPwBusy(true);
+    try {
+      const res = await syncClient.authFetch('/api/auth/change-password', {
+        method: 'POST',
+        body: JSON.stringify({ newPassword: newPassword.trim() }),
+      });
+      const data = (await res.json()) as { ok?: boolean; error?: string };
+      if (!res.ok || !data.ok) throw new Error(data.error || 'Failed to update password');
+      setNewPassword('');
+      onToast('Server password updated');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Password change failed');
+    } finally {
+      setPwBusy(false);
+    }
+  }
 
   async function saveAi(clearApiKey = false) {
     setAiBusy(true);
@@ -136,65 +258,117 @@ export const SettingsView: React.FC<Props> = ({
     <div className="stack-lg">
       <h1>Settings & Sync</h1>
 
-      {/* Android Pairing & Sync Card */}
+      {/* Android Pairing & QR Code Card */}
       <div className="card stack-md">
         <div className="row-between">
           <div className="row">
             <Smartphone size={22} color="var(--primary)" />
             <div>
-              <h3>Server Sync & Android Pairing</h3>
+              <h3>Server Sync & One-Tap Android Pairing</h3>
               <p style={{ fontSize: '0.86rem', color: 'var(--ink-muted)' }}>
-                Enter these details in the Android app under <strong>Settings → Cloud / Server Sync</strong>.
+                Scan this QR code with your Android camera to pair Fossquiz in one tap, or paste the URL & Token in Settings.
               </p>
             </div>
           </div>
           <span className={`badge ${syncState.status === 'synced' ? 'badge-secondary' : ''}`}>
-            {syncState.offlineOnlyMode ? 'Offline Only' : syncState.status}
+            {syncState.offlineOnlyMode
+              ? 'Offline Only'
+              : syncState.pendingMutations > 0
+                ? `${syncState.pendingMutations} pending`
+                : syncState.status}
           </span>
         </div>
 
-        <div className="grid-2">
-          <div>
-            <label className="label">Server URL</label>
-            <div className="row">
-              <input className="input" readOnly value={serverOrigin} />
-              <button
-                className="btn btn-outline btn-sm"
-                onClick={() => {
-                  void navigator.clipboard.writeText(serverOrigin);
-                  onToast('Copied Server URL');
-                }}
-              >
-                <Copy size={15} />
-              </button>
-            </div>
-          </div>
-
-          <div>
-            <label className="label">Sync Token (for Android App)</label>
-            <div className="row">
-              <input
-                className="input"
-                readOnly
-                type={showToken ? 'text' : 'password'}
-                value={syncState.syncToken ?? 'Sign in to view token'}
-              />
-              <button className="btn btn-outline btn-sm" onClick={() => setShowToken((v) => !v)}>
-                {showToken ? <EyeOff size={15} /> : <Eye size={15} />}
-              </button>
-              {syncState.syncToken && (
+        <div className="grid-2" style={{ alignItems: 'start' }}>
+          <div className="stack-md">
+            <div>
+              <label className="label">Reachable Server URL (for Android)</label>
+              <div className="row">
+                <input
+                  className="input"
+                  value={pairingUrl}
+                  onChange={(e) => setPairingUrl(e.target.value)}
+                  placeholder="https://quiz.example.com or http://192.168.1.50:3000"
+                />
                 <button
                   className="btn btn-outline btn-sm"
                   onClick={() => {
-                    void navigator.clipboard.writeText(syncState.syncToken!);
-                    onToast('Copied Sync Token');
+                    void navigator.clipboard.writeText(cleanPairingUrl);
+                    onToast('Copied Server URL');
                   }}
                 >
                   <Copy size={15} />
                 </button>
+              </div>
+              {isLocalhostUrl && (
+                <p style={{ fontSize: '0.78rem', color: 'var(--primary)', marginTop: 4 }}>
+                  Tip: Replace localhost with your computer’s LAN IP, Tailscale IP, or domain before scanning from your phone.
+                </p>
               )}
             </div>
+
+            <div>
+              <label className="label">Sync Token</label>
+              <div className="row">
+                <input
+                  className="input"
+                  readOnly
+                  type={showToken ? 'text' : 'password'}
+                  value={syncState.syncToken ?? 'Sign in to view token'}
+                />
+                <button className="btn btn-outline btn-sm" onClick={() => setShowToken((v) => !v)}>
+                  {showToken ? <EyeOff size={15} /> : <Eye size={15} />}
+                </button>
+                {syncState.syncToken && (
+                  <button
+                    className="btn btn-outline btn-sm"
+                    onClick={() => {
+                      void navigator.clipboard.writeText(syncState.syncToken!);
+                      onToast('Copied Sync Token');
+                    }}
+                  >
+                    <Copy size={15} />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {pairingLink && (
+              <div className="row" style={{ flexWrap: 'wrap' }}>
+                <button
+                  className="btn btn-outline btn-sm"
+                  onClick={() => {
+                    void navigator.clipboard.writeText(pairingLink);
+                    onToast('Copied fossquiz://pair link');
+                  }}
+                >
+                  <Copy size={14} /> Copy Pairing Link
+                </button>
+                <button className="btn btn-ghost btn-sm" onClick={() => setShowQr((v) => !v)}>
+                  <QrCode size={14} /> {showQr ? 'Hide QR' : 'Show QR'}
+                </button>
+              </div>
+            )}
           </div>
+
+          {qrDataUrl && (
+            <div
+              className="stack-sm"
+              style={{
+                alignItems: 'center',
+                justifyContent: 'center',
+                background: 'var(--bg)',
+                borderRadius: 'var(--radius-md)',
+                padding: 16,
+                border: '1px solid var(--border)',
+              }}
+            >
+              <img src={qrDataUrl} alt="Android Pairing QR Code" width={196} height={196} style={{ borderRadius: 10 }} />
+              <span style={{ fontSize: '0.78rem', color: 'var(--ink-muted)', textAlign: 'center' }}>
+                Point Android Camera at QR → opens Fossquiz & syncs
+              </span>
+            </div>
+          )}
         </div>
 
         {syncState.lastSyncAt > 0 && (
@@ -215,7 +389,7 @@ export const SettingsView: React.FC<Props> = ({
             <button
               className="btn btn-outline btn-sm"
               onClick={async () => {
-                if (!confirm('Rotate Sync Token? You will need to update it on your Android app.')) return;
+                if (!confirm('Rotate Sync Token? You will need to re-pair your Android app.')) return;
                 await syncClient.rotateSyncToken();
                 onToast('Generated a new Sync Token');
               }}
@@ -228,6 +402,86 @@ export const SettingsView: React.FC<Props> = ({
           </button>
         </div>
       </div>
+
+      {/* Linked Devices & Server Health */}
+      {syncState.authenticated && !syncState.offlineOnlyMode && (
+        <div className="card stack-md">
+          <div className="row-between">
+            <div className="row">
+              <Database size={20} color="var(--secondary)" />
+              <div>
+                <h3>Linked Devices & Full Backup</h3>
+                <p style={{ fontSize: '0.84rem', color: 'var(--ink-muted)' }}>
+                  {serverStats
+                    ? `${serverStats.setsCount} sets · ${serverStats.cardsCount} cards · ${serverStats.sessionsCount} sessions · ${(serverStats.dbSizeBytes / 1024).toFixed(1)} KB SQLite`
+                    : 'Server database overview & snapshot backups'}
+                </p>
+              </div>
+            </div>
+            <div className="row" style={{ flexWrap: 'wrap' }}>
+              <button className="btn btn-outline btn-sm" disabled={backupBusy} onClick={() => void handleDownloadBackup()}>
+                <Download size={14} /> Export Full Backup
+              </button>
+              <label className="btn btn-outline btn-sm" style={{ cursor: 'pointer' }}>
+                <HardDriveUpload size={14} /> Restore Backup
+                <input
+                  type="file"
+                  accept=".json,application/json"
+                  style={{ display: 'none' }}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) void handleRestoreBackup(f);
+                    e.target.value = '';
+                  }}
+                />
+              </label>
+            </div>
+          </div>
+
+          {devices.length > 0 && (
+            <div className="stack-sm">
+              {devices.map((d) => (
+                <div
+                  key={d.clientId}
+                  className="row-between"
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: 'var(--radius-sm)',
+                    background: 'var(--bg)',
+                    border: '1px solid var(--border)',
+                  }}
+                >
+                  <div className="row">
+                    {d.platform === 'android' ? (
+                      <Smartphone size={17} color="var(--secondary)" />
+                    ) : (
+                      <Laptop size={17} color="var(--primary)" />
+                    )}
+                    <div>
+                      <div style={{ fontWeight: 600, fontSize: '0.9rem' }}>{d.deviceName}</div>
+                      <div style={{ fontSize: '0.78rem', color: 'var(--ink-muted)' }}>
+                        Last synced {new Date(d.lastSyncAt).toLocaleString()} · {d.syncCount} syncs
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    className="btn btn-ghost btn-sm"
+                    title="Forget device"
+                    onClick={async () => {
+                      await syncClient.authFetch(`/api/sync/devices/${encodeURIComponent(d.clientId)}`, {
+                        method: 'DELETE',
+                      });
+                      setDevices((prev) => prev.filter((x) => x.clientId !== d.clientId));
+                    }}
+                  >
+                    <Trash2 size={14} color="var(--ink-muted)" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* PWA Installation */}
       {installPromptAvailable && (
@@ -244,16 +498,39 @@ export const SettingsView: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Appearance */}
-      <div className="card stack-sm">
-        <h3>Appearance</h3>
-        <div className="chip-row">
-          {(['system', 'light', 'dark'] as ThemeMode[]).map((m) => (
-            <button key={m} className={`chip ${theme === m ? 'active' : ''}`} onClick={() => onThemeChange(m)}>
-              {m[0].toUpperCase() + m.slice(1)}
-            </button>
-          ))}
+      {/* Appearance & Password */}
+      <div className="grid-2">
+        <div className="card stack-sm">
+          <h3>Appearance</h3>
+          <div className="chip-row">
+            {(['system', 'light', 'dark'] as ThemeMode[]).map((m) => (
+              <button key={m} className={`chip ${theme === m ? 'active' : ''}`} onClick={() => onThemeChange(m)}>
+                {m[0].toUpperCase() + m.slice(1)}
+              </button>
+            ))}
+          </div>
         </div>
+
+        {syncState.authenticated && !syncState.offlineOnlyMode && (
+          <form className="card stack-sm" onSubmit={handleChangePassword}>
+            <div className="row">
+              <KeyRound size={17} color="var(--primary)" />
+              <h3>Change Server Password</h3>
+            </div>
+            <div className="row">
+              <input
+                type="password"
+                className="input"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                placeholder="New password (min 4 chars)"
+              />
+              <button type="submit" className="btn btn-outline btn-sm" disabled={pwBusy || newPassword.trim().length < 4}>
+                Update
+              </button>
+            </div>
+          </form>
+        )}
       </div>
 
       {/* Server AI Assistant Config */}

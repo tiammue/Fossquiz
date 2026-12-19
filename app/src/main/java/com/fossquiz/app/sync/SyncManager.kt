@@ -1,6 +1,7 @@
 package com.fossquiz.app.sync
 
 import android.content.Context
+import android.os.Build
 import androidx.room.withTransaction
 import com.fossquiz.app.data.AppDatabase
 import com.fossquiz.app.data.AppSettings
@@ -61,6 +62,8 @@ class SyncManager(
     private val syncMutex = Mutex()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var debounceJob: Job? = null
+    @Volatile
+    private var lastAttemptedAt: Long = 0L
 
     private val _uiState = MutableStateFlow(
         SyncUiState(lastSuccessAt = settingsManager.currentConfig().lastServerSyncAt),
@@ -74,6 +77,25 @@ class SyncManager(
         debounceJob = scope.launch {
             delay(delayMs)
             syncNow(forceFull = false)
+        }
+    }
+
+    fun scheduleResumeSync(minIntervalMs: Long = 15_000L) {
+        val cfg = settingsManager.currentConfig()
+        if (!cfg.isConfigured || !cfg.autoSyncEnabled) return
+        val now = System.currentTimeMillis()
+        if (now - lastAttemptedAt < minIntervalMs) return
+        scheduleAutoSync(delayMs = 300L)
+    }
+
+    fun pairAndSyncAsync(serverUrl: String, syncToken: String) {
+        settingsManager.saveConnection(
+            serverUrl = serverUrl,
+            syncToken = syncToken,
+            autoSyncEnabled = settingsManager.currentConfig().autoSyncEnabled,
+        )
+        scope.launch {
+            syncNow(forceFull = true)
         }
     }
 
@@ -149,6 +171,7 @@ class SyncManager(
         }
 
         syncMutex.withLock {
+            lastAttemptedAt = System.currentTimeMillis()
             _uiState.value = _uiState.value.copy(isSyncing = true, lastError = null)
             try {
                 val lastServerSync = if (forceFull) 0L else cfg.lastServerSyncAt
@@ -159,6 +182,7 @@ class SyncManager(
                 val requestBody = json.encodeToString(
                     SyncRequestDto(
                         clientId = cfg.clientId,
+                        deviceName = buildDeviceName(),
                         lastSyncAt = lastServerSync,
                         changes = outgoing,
                     ),
@@ -423,6 +447,16 @@ class SyncManager(
         }
 
         return applied
+    }
+
+    private fun buildDeviceName(): String {
+        val mfg = Build.MANUFACTURER?.trim().orEmpty()
+        val model = Build.MODEL?.trim().orEmpty()
+        return when {
+            mfg.isBlank() && model.isBlank() -> "Android Device"
+            model.startsWith(mfg, ignoreCase = true) -> model
+            else -> "$mfg $model".trim()
+        }
     }
 
     private fun extractError(code: Int, rawBody: String): String {

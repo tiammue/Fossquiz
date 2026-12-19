@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   FastForward,
@@ -307,9 +307,44 @@ const SpanishReviewSession: React.FC<{
   const [correctCount, setCorrectCount] = useState(0);
   const [totalRated, setTotalRated] = useState(0);
   const startedAt = useRef(Date.now());
+  const inputRef = useRef<HTMLInputElement | null>(null);
 
   const current = queue[idx];
   const stage = current ? stageFor(current) : 1;
+
+  function insertAccent(ch: string) {
+    const el = inputRef.current;
+    if (!el) {
+      setTyped((v) => v + ch);
+      return;
+    }
+    const start = el.selectionStart ?? typed.length;
+    const end = el.selectionEnd ?? typed.length;
+    const next = typed.slice(0, start) + ch + typed.slice(end);
+    setTyped(next);
+    window.requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(start + ch.length, start + ch.length);
+    });
+  }
+
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (!current) return;
+      if (e.altKey && (e.key === 'a' || e.key === 'A')) {
+        e.preventDefault();
+        speakSpanish(stage === 3 && hasExampleSentence(current) ? current.exampleSpanish : displaySpanish(current));
+        return;
+      }
+      if (!gradeResult) return;
+      if (e.key === '1' || e.key === '2' || e.key === '3' || e.key === '4') {
+        e.preventDefault();
+        void applyRating(Number(e.key) as SrsRating);
+      }
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
 
   function handleCheck(e: React.FormEvent) {
     e.preventDefault();
@@ -538,33 +573,50 @@ const SpanishReviewSession: React.FC<{
           </div>
         )}
 
-        {/* Input Form */}
+        {/* Input Form + Spanish Accent Toolbar */}
         {!gradeResult ? (
-          <form onSubmit={handleCheck} className="row">
-            <input
-              className="input"
-              value={typed}
-              onChange={(e) => setTyped(e.target.value)}
-              placeholder={
-                stage === 1 && isNoun
-                  ? selectedArticle
-                    ? `${selectedArticle} ...`
-                    : 'Type article + noun (e.g. el problema)'
-                  : 'Type Spanish answer…'
-              }
-              autoFocus
-            />
-            <button type="submit" className="btn btn-primary">Check</button>
-            <button
-              type="button"
-              className="btn btn-outline"
-              onClick={() =>
-                setGradeResult(gradeSpanishReview(current, stage, selectedArticle, ''))
-              }
-            >
-              Reveal
-            </button>
-          </form>
+          <div className="stack-sm">
+            <form onSubmit={handleCheck} className="row">
+              <input
+                ref={inputRef}
+                className="input"
+                value={typed}
+                onChange={(e) => setTyped(e.target.value)}
+                placeholder={
+                  stage === 1 && isNoun
+                    ? selectedArticle
+                      ? `${selectedArticle} ...`
+                      : 'Type article + noun (e.g. el problema)'
+                    : 'Type Spanish answer…'
+                }
+                autoFocus
+              />
+              <button type="submit" className="btn btn-primary">Check</button>
+              <button
+                type="button"
+                className="btn btn-outline"
+                onClick={() =>
+                  setGradeResult(gradeSpanishReview(current, stage, selectedArticle, ''))
+                }
+              >
+                Reveal
+              </button>
+            </form>
+            <div className="chip-row" style={{ gap: 6 }}>
+              {['á', 'é', 'í', 'ó', 'ú', 'ü', 'ñ', '¿', '¡'].map((ch) => (
+                <button
+                  key={ch}
+                  type="button"
+                  className="chip"
+                  style={{ padding: '4px 10px', fontSize: '0.88rem' }}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => insertAccent(ch)}
+                >
+                  {ch}
+                </button>
+              ))}
+            </div>
+          </div>
         ) : (
           <div className="stack-md">
             <div
@@ -600,7 +652,7 @@ const SpanishReviewSession: React.FC<{
             </div>
 
             <div>
-              <span className="label">Rate recall (FSRS next interval)</span>
+              <span className="label">Rate recall — press 1–4 (FSRS next interval)</span>
               <div className="grid-4">
                 {previews.map((p) => (
                   <button
@@ -614,7 +666,7 @@ const SpanishReviewSession: React.FC<{
                     }`}
                     onClick={() => void applyRating(p.rating)}
                   >
-                    <span>{p.label}</span>
+                    <span>{p.rating}. {p.label}</span>
                     <span style={{ opacity: 0.8, fontSize: '0.78rem' }}>{p.interval}</span>
                   </button>
                 ))}

@@ -298,9 +298,34 @@ data class SyncChangesDto(
 @Serializable
 data class SyncRequestDto(
     val clientId: String,
+    val deviceName: String? = null,
     val lastSyncAt: Long,
     val changes: SyncChangesDto = SyncChangesDto(),
 )
+
+object SyncPairingUri {
+    /**
+     * Parses a pairing link of the form `fossquiz://pair?url=<encoded>&token=<encoded>`.
+     * Pure JVM implementation so it works identically in unit tests and on Android.
+     */
+    fun parse(raw: String?): Pair<String, String>? {
+        val text = raw?.trim().orEmpty()
+        if (!text.startsWith("fossquiz://pair", ignoreCase = true)) return null
+        val qIdx = text.indexOf('?')
+        if (qIdx < 0 || qIdx + 1 >= text.length) return null
+        val params = LinkedHashMap<String, String>()
+        for (pair in text.substring(qIdx + 1).split('&')) {
+            val eq = pair.indexOf('=')
+            if (eq <= 0) continue
+            val k = java.net.URLDecoder.decode(pair.substring(0, eq), "UTF-8").lowercase()
+            val v = java.net.URLDecoder.decode(pair.substring(eq + 1), "UTF-8").trim()
+            if (v.isNotEmpty()) params[k] = v
+        }
+        val url = params["url"]?.let { SyncSettingsManager.normalizeServerUrl(it) }.orEmpty()
+        val token = params["token"].orEmpty()
+        return if (url.isNotBlank() && token.isNotBlank()) url to token else null
+    }
+}
 
 @Serializable
 data class SyncResponseDto(

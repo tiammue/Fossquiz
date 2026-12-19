@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.fossquiz.app.data.ThemeMode
 import com.fossquiz.app.server.WebServerService
+import com.fossquiz.app.sync.SyncPairingUri
 import com.fossquiz.app.ui.FossquizNav
 import com.fossquiz.app.ui.Routes
 import com.fossquiz.app.ui.theme.FossquizTheme
@@ -74,6 +75,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        (application as? FossquizApp)?.syncManager?.scheduleResumeSync()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -82,6 +88,13 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIntent(intent: Intent?) {
         if (intent == null) return
+        val pairing = SyncPairingUri.parse(intent.dataString)
+        if (pairing != null) {
+            val (url, token) = pairing
+            (application as? FossquizApp)?.syncManager?.pairAndSyncAsync(url, token)
+            pendingRoute = Routes.Settings
+            return
+        }
         if (intent.getBooleanExtra(WebServerService.EXTRA_OPEN_WEB_SERVER, false)) {
             pendingRoute = Routes.WebServer
             return

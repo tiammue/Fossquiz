@@ -1,19 +1,56 @@
-import React, { useState } from 'react';
-import { Copy, FileUp, Sparkles } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Copy, FileSpreadsheet, FileUp, Sparkles } from 'lucide-react';
 import { localDb } from '../db/localDb';
-import { LLM_PROMPT, parseVocabJson, type ImportedSet } from '../domain/vocabJson';
+import { LLM_PROMPT, parseVocabJson, type ImportedCard, type ImportedSet } from '../domain/vocabJson';
 
 interface Props {
   onImported: (setIds: string[]) => void;
   onToast: (msg: string) => void;
 }
 
+function parseDelimitedText(raw: string, delimiter: 'auto' | '\t' | ',' | ';' | ' - '): ImportedCard[] {
+  const lines = raw
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  const cards: ImportedCard[] = [];
+  for (const line of lines) {
+    let parts: string[];
+    if (delimiter === 'auto') {
+      if (line.includes('\t')) parts = line.split('\t');
+      else if (line.includes(';')) parts = line.split(';');
+      else if (line.includes(' - ')) parts = line.split(' - ');
+      else if (line.includes(',')) parts = line.split(',');
+      else continue;
+    } else {
+      parts = line.split(delimiter);
+    }
+    const languageA = (parts[0] ?? '').trim().replace(/^"|"$/g, '');
+    const languageB = (parts[1] ?? '').trim().replace(/^"|"$/g, '');
+    const notes = parts.slice(2).join(' · ').trim().replace(/^"|"$/g, '');
+    if (languageA && languageB) {
+      cards.push({ languageA, languageB, notes });
+    }
+  }
+  return cards;
+}
+
 export const ImportView: React.FC<Props> = ({ onImported, onToast }) => {
-  const [tab, setTab] = useState<'import' | 'prompt'>('import');
+  const [tab, setTab] = useState<'json' | 'csv' | 'prompt'>('json');
   const [rawJson, setRawJson] = useState('');
   const [fallbackTitle, setFallbackTitle] = useState('Imported vocabulary');
   const [preview, setPreview] = useState<ImportedSet[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  // CSV / Quizlet tab state
+  const [csvTitle, setCsvTitle] = useState('');
+  const [csvLangA, setCsvLangA] = useState('German');
+  const [csvLangB, setCsvLangB] = useState('Spanish');
+  const [csvDelimiter, setCsvDelimiter] = useState<'auto' | '\t' | ',' | ';' | ' - '>('auto');
+  const [csvText, setCsvText] = useState('');
+
+  const csvParsed = useMemo(() => parseDelimitedText(csvText, csvDelimiter), [csvText, csvDelimiter]);
 
   function handleFile(file: File) {
     const cleanName = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
@@ -21,8 +58,14 @@ export const ImportView: React.FC<Props> = ({ onImported, onToast }) => {
     const reader = new FileReader();
     reader.onload = () => {
       const text = String(reader.result ?? '');
-      setRawJson(text);
-      tryParse(text, cleanName || 'Imported vocabulary');
+      if (file.name.toLowerCase().endsWith('.csv') || file.name.toLowerCase().endsWith('.tsv')) {
+        setTab('csv');
+        if (cleanName) setCsvTitle(cleanName);
+        setCsvText(text);
+      } else {
+        setRawJson(text);
+        tryParse(text, cleanName || 'Imported vocabulary');
+      }
     };
     reader.readAsText(file);
   }
@@ -38,12 +81,32 @@ export const ImportView: React.FC<Props> = ({ onImported, onToast }) => {
     }
   }
 
-  async function commitImport() {
+  async function commitJsonImport() {
     if (!preview || preview.length === 0) return;
     const ids = await localDb.importSets(preview);
     onToast(`Imported ${preview.length} set(s) — syncing with Android!`);
     setRawJson('');
     setPreview(null);
+    onImported(ids);
+  }
+
+  async function commitCsvImport() {
+    if (csvParsed.length === 0) {
+      onToast('No valid card rows found');
+      return;
+    }
+    const ids = await localDb.importSets([
+      {
+        title: csvTitle.trim() || 'Imported Vocabulary',
+        description: `Imported ${csvParsed.length} cards from text/CSV`,
+        languageAName: csvLangA.trim() || 'Language A',
+        languageBName: csvLangB.trim() || 'Language B',
+        cards: csvParsed,
+      },
+    ]);
+    onToast(`Imported ${csvParsed.length} cards — syncing with Android!`);
+    setCsvText('');
+    setCsvTitle('');
     onImported(ids);
   }
 
@@ -53,20 +116,23 @@ export const ImportView: React.FC<Props> = ({ onImported, onToast }) => {
         <div>
           <h1>Import & AI Prompt</h1>
           <p style={{ color: 'var(--ink-muted)' }}>
-            Import JSON files or AI-generated vocabulary lists directly into your synced library.
+            Import JSON, CSV/TSV, Quizlet exports, or AI-generated vocabulary lists straight into your synced library.
           </p>
         </div>
         <div className="chip-row">
-          <button className={`chip ${tab === 'import' ? 'active' : ''}`} onClick={() => setTab('import')}>
-            <FileUp size={14} style={{ verticalAlign: -2, marginRight: 5 }} /> Import JSON
+          <button className={`chip ${tab === 'json' ? 'active' : ''}`} onClick={() => setTab('json')}>
+            <FileUp size={14} style={{ verticalAlign: -2, marginRight: 5 }} /> JSON
+          </button>
+          <button className={`chip ${tab === 'csv' ? 'active' : ''}`} onClick={() => setTab('csv')}>
+            <FileSpreadsheet size={14} style={{ verticalAlign: -2, marginRight: 5 }} /> CSV / Quizlet
           </button>
           <button className={`chip ${tab === 'prompt' ? 'active' : ''}`} onClick={() => setTab('prompt')}>
-            <Sparkles size={14} style={{ verticalAlign: -2, marginRight: 5 }} /> AI Extraction Prompt
+            <Sparkles size={14} style={{ verticalAlign: -2, marginRight: 5 }} /> AI Prompt
           </button>
         </div>
       </div>
 
-      {tab === 'import' ? (
+      {tab === 'json' && (
         <div className="stack-md">
           <label
             className="card stack-sm"
@@ -80,7 +146,7 @@ export const ImportView: React.FC<Props> = ({ onImported, onToast }) => {
           >
             <input
               type="file"
-              accept=".json,application/json,text/plain"
+              accept=".json,.csv,.tsv,application/json,text/plain,text/csv"
               style={{ display: 'none' }}
               onChange={(e) => {
                 const file = e.target.files?.[0];
@@ -88,9 +154,9 @@ export const ImportView: React.FC<Props> = ({ onImported, onToast }) => {
               }}
             />
             <FileUp size={32} color="var(--primary)" style={{ margin: '0 auto' }} />
-            <strong>Drop a JSON file here or click to browse</strong>
+            <strong>Drop a JSON / CSV / TSV file here or click to browse</strong>
             <span style={{ fontSize: '0.84rem', color: 'var(--ink-muted)' }}>
-              Supports Fossquiz JSON, multi-set bundles, bare card arrays, or [A, B, notes] pairs
+              Supports Fossquiz JSON, multi-set bundles, bare card arrays, and CSV/TSV spreadsheets
             </span>
           </label>
 
@@ -110,7 +176,7 @@ export const ImportView: React.FC<Props> = ({ onImported, onToast }) => {
                 Preview Import
               </button>
               {preview && (
-                <button className="btn btn-primary" onClick={() => void commitImport()}>
+                <button className="btn btn-primary" onClick={() => void commitJsonImport()}>
                   Save {preview.length} Set(s) ({preview.reduce((a, s) => a + s.cards.length, 0)} cards)
                 </button>
               )}
@@ -142,7 +208,96 @@ export const ImportView: React.FC<Props> = ({ onImported, onToast }) => {
             </div>
           )}
         </div>
-      ) : (
+      )}
+
+      {tab === 'csv' && (
+        <div className="card stack-md">
+          <div className="grid-3">
+            <div>
+              <label className="label">Set Title</label>
+              <input
+                className="input"
+                value={csvTitle}
+                onChange={(e) => setCsvTitle(e.target.value)}
+                placeholder="e.g. Unit 4 Vocab"
+              />
+            </div>
+            <div>
+              <label className="label">Language A</label>
+              <input className="input" value={csvLangA} onChange={(e) => setCsvLangA(e.target.value)} />
+            </div>
+            <div>
+              <label className="label">Language B</label>
+              <input className="input" value={csvLangB} onChange={(e) => setCsvLangB(e.target.value)} />
+            </div>
+          </div>
+
+          <div className="row-between">
+            <span className="label" style={{ margin: 0 }}>Separator</span>
+            <div className="chip-row">
+              {([
+                ['auto', 'Auto-detect'],
+                ['\t', 'Tab (Quizlet/Excel)'],
+                [';', 'Semicolon (;)'],
+                [',', 'Comma (,)'],
+                [' - ', 'Dash ( - )'],
+              ] as const).map(([val, label]) => (
+                <button
+                  key={val}
+                  className={`chip ${csvDelimiter === val ? 'active' : ''}`}
+                  style={{ padding: '5px 10px', fontSize: '0.8rem' }}
+                  onClick={() => setCsvDelimiter(val)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <label className="label">Paste rows (one card per line: Language A [sep] Language B [sep] optional notes)</label>
+            <textarea
+              className="textarea"
+              rows={8}
+              value={csvText}
+              onChange={(e) => setCsvText(e.target.value)}
+              placeholder={"das Haus\tla casa\tf. noun\nder Tag\tel día\tirregular masculine"}
+            />
+          </div>
+
+          <div className="row-between">
+            <span className="badge badge-secondary">{csvParsed.length} valid cards detected</span>
+            <button className="btn btn-primary" disabled={csvParsed.length === 0} onClick={() => void commitCsvImport()}>
+              Import {csvParsed.length} Cards
+            </button>
+          </div>
+
+          {csvParsed.length > 0 && (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>{csvLangA}</th>
+                    <th>{csvLangB}</th>
+                    <th>Notes</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {csvParsed.slice(0, 8).map((c, i) => (
+                    <tr key={i}>
+                      <td style={{ fontWeight: 600 }}>{c.languageA}</td>
+                      <td>{c.languageB}</td>
+                      <td style={{ color: 'var(--ink-muted)' }}>{c.notes}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {tab === 'prompt' && (
         <div className="card stack-md">
           <div className="row-between">
             <h3>LLM Photo / PDF Extraction Prompt</h3>
