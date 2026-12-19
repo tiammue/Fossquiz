@@ -6,7 +6,7 @@ Offline Android vocabulary trainer with Language A / Language B / Notes cards, J
 
 ## Self-Hosted Server PWA & Bidirectional Sync
 
-On the `feat/server-pwa-sync` branch, Fossquiz also includes a self-hosted Node/TypeScript + SQLite server (`server/`) and an installable, offline-first Progressive Web App (`web/`) with full feature parity and bidirectional sync to the Android app:
+Fossquiz includes a self-hosted Node/TypeScript + SQLite server (`server/`) and an installable, offline-first Progressive Web App (`web/`) with full feature parity and bidirectional sync to the Android app:
 
 - **Syncs everything**: Study sets, cards, stars, personal best match times, Difficult Words stats, Study History & streaks, Spanish FSRS SRS progress, "Studied Up To" unit scope, and deletions.
 - **Offline-first**: Both the Android app (Room) and PWA (IndexedDB + Service Worker) work fully offline and sync automatically when reconnected.
