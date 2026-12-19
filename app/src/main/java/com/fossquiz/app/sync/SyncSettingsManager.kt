@@ -6,7 +6,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.UUID
 
-class SyncSettingsManager(appContext: Context) {
+class SyncSettingsManager(private val appContext: Context) {
     private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     private val _config = MutableStateFlow(loadConfig())
@@ -35,6 +35,7 @@ class SyncSettingsManager(appContext: Context) {
             .putLong(KEY_LAST_LOCAL_PUSH, next.lastLocalPushAt)
             .apply()
         _config.value = next
+        SyncWorker.updatePeriodicSchedule(appContext, enabled = next.isConfigured && next.autoSyncEnabled)
     }
 
     fun updateSyncCursors(serverSyncAt: Long, localPushAt: Long) {
@@ -67,6 +68,7 @@ class SyncSettingsManager(appContext: Context) {
             .putLong(KEY_LAST_LOCAL_PUSH, 0L)
             .apply()
         _config.value = next
+        SyncWorker.updatePeriodicSchedule(appContext, enabled = false)
     }
 
     private fun loadConfig(): SyncConfig {

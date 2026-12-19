@@ -1,0 +1,13 @@
+# Example Caddyfile for automatic HTTPS with Let's Encrypt
+# Replace quiz.example.com with your domain pointing to your server.
+#
+# Required for installing the PWA on desktop/iOS/Android and activating
+# the offline Service Worker outside localhost.
+
+quiz.example.com {
+    encode zstd gzip
+    reverse_proxy fossquiz:3000 {
+        # Flush Server-Sent Events (/api/sync/events) immediately
+        flush_interval -1
+    }
+}

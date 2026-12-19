@@ -27,6 +27,7 @@ interface Props {
   onOpenDifficult: () => void;
   onOpenBasics: () => void;
   onStudyMulti: (mode: StudyMode, setIds: string[]) => void;
+  onMergeSets: (setIds: string[]) => void;
 }
 
 export const HomeView: React.FC<Props> = ({
@@ -42,6 +43,7 @@ export const HomeView: React.FC<Props> = ({
   onOpenDifficult,
   onOpenBasics,
   onStudyMulti,
+  onMergeSets,
 }) => {
   const [query, setQuery] = useState('');
   const [selectMode, setSelectMode] = useState(false);
@@ -182,6 +184,18 @@ export const HomeView: React.FC<Props> = ({
                   {m[0].toUpperCase() + m.slice(1)}
                 </button>
               ))}
+              {selectedIds.length >= 2 && (
+                <button
+                  className="btn btn-sm btn-outline"
+                  onClick={() => {
+                    onMergeSets(selectedIds);
+                    setSelectMode(false);
+                    setSelectedIds([]);
+                  }}
+                >
+                  Merge into New Set
+                </button>
+              )}
             </div>
           </div>
         )}

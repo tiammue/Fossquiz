@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
-import { Copy, FileSpreadsheet, FileUp, Sparkles } from 'lucide-react';
+import { Copy, FileSpreadsheet, FileUp, Sparkles, Wand2 } from 'lucide-react';
 import { localDb } from '../db/localDb';
 import { LLM_PROMPT, parseVocabJson, type ImportedCard, type ImportedSet } from '../domain/vocabJson';
+import { syncClient } from '../sync/syncClient';
 
 interface Props {
   onImported: (setIds: string[]) => void;
@@ -37,7 +38,7 @@ function parseDelimitedText(raw: string, delimiter: 'auto' | '\t' | ',' | ';' | 
 }
 
 export const ImportView: React.FC<Props> = ({ onImported, onToast }) => {
-  const [tab, setTab] = useState<'json' | 'csv' | 'prompt'>('json');
+  const [tab, setTab] = useState<'json' | 'csv' | 'ai' | 'prompt'>('json');
   const [rawJson, setRawJson] = useState('');
   const [fallbackTitle, setFallbackTitle] = useState('Imported vocabulary');
   const [preview, setPreview] = useState<ImportedSet[] | null>(null);
@@ -49,6 +50,52 @@ export const ImportView: React.FC<Props> = ({ onImported, onToast }) => {
   const [csvLangB, setCsvLangB] = useState('Spanish');
   const [csvDelimiter, setCsvDelimiter] = useState<'auto' | '\t' | ',' | ';' | ' - '>('auto');
   const [csvText, setCsvText] = useState('');
+
+  // AI Generate tab state
+  const [aiTopic, setAiTopic] = useState('');
+  const [aiLangA, setAiLangA] = useState('German');
+  const [aiLangB, setAiLangB] = useState('Spanish');
+  const [aiCount, setAiCount] = useState(15);
+  const [aiNotes, setAiNotes] = useState(true);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [aiGenerated, setAiGenerated] = useState<ImportedSet | null>(null);
+
+  async function runAiGenerate(e: React.FormEvent) {
+    e.preventDefault();
+    if (!aiTopic.trim()) return;
+    setAiBusy(true);
+    setAiError(null);
+    setAiGenerated(null);
+    try {
+      const res = await syncClient.authFetch('/api/ai/generate', {
+        method: 'POST',
+        body: JSON.stringify({
+          topic: aiTopic.trim(),
+          languageAName: aiLangA.trim() || 'German',
+          languageBName: aiLangB.trim() || 'Spanish',
+          count: aiCount,
+          includeNotes: aiNotes,
+        }),
+      });
+      const data = (await res.json()) as ImportedSet & { error?: string };
+      if (!res.ok) throw new Error(data.error || 'AI generation failed');
+      setAiGenerated(data);
+    } catch (err) {
+      setAiError(err instanceof Error ? err.message : 'AI generation failed');
+    } finally {
+      setAiBusy(false);
+    }
+  }
+
+  async function commitAiGenerated() {
+    if (!aiGenerated) return;
+    const ids = await localDb.importSets([aiGenerated]);
+    onToast(`Generated & saved "${aiGenerated.title}" — syncing!`);
+    setAiGenerated(null);
+    setAiTopic('');
+    onImported(ids);
+  }
 
   const csvParsed = useMemo(() => parseDelimitedText(csvText, csvDelimiter), [csvText, csvDelimiter]);
 
@@ -125,6 +172,9 @@ export const ImportView: React.FC<Props> = ({ onImported, onToast }) => {
           </button>
           <button className={`chip ${tab === 'csv' ? 'active' : ''}`} onClick={() => setTab('csv')}>
             <FileSpreadsheet size={14} style={{ verticalAlign: -2, marginRight: 5 }} /> CSV / Quizlet
+          </button>
+          <button className={`chip ${tab === 'ai' ? 'active' : ''}`} onClick={() => setTab('ai')}>
+            <Wand2 size={14} style={{ verticalAlign: -2, marginRight: 5 }} /> AI Generator
           </button>
           <button className={`chip ${tab === 'prompt' ? 'active' : ''}`} onClick={() => setTab('prompt')}>
             <Sparkles size={14} style={{ verticalAlign: -2, marginRight: 5 }} /> AI Prompt
@@ -292,6 +342,87 @@ export const ImportView: React.FC<Props> = ({ onImported, onToast }) => {
                   ))}
                 </tbody>
               </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {tab === 'ai' && (
+        <div className="stack-md">
+          <form onSubmit={runAiGenerate} className="card stack-md">
+            <div>
+              <label className="label">Topic or Textbook Unit *</label>
+              <input
+                className="input"
+                value={aiTopic}
+                onChange={(e) => setAiTopic(e.target.value)}
+                placeholder="e.g. Spanish B1 At the Restaurant & Ordering Food"
+              />
+            </div>
+            <div className="grid-3">
+              <div>
+                <label className="label">Language A</label>
+                <input className="input" value={aiLangA} onChange={(e) => setAiLangA(e.target.value)} />
+              </div>
+              <div>
+                <label className="label">Language B</label>
+                <input className="input" value={aiLangB} onChange={(e) => setAiLangB(e.target.value)} />
+              </div>
+              <div>
+                <label className="label">Cards ({aiCount})</label>
+                <input
+                  type="number"
+                  min={5}
+                  max={40}
+                  className="input"
+                  value={aiCount}
+                  onChange={(e) => setAiCount(Number(e.target.value) || 15)}
+                />
+              </div>
+            </div>
+            <label className="row" style={{ cursor: 'pointer', fontSize: '0.9rem' }}>
+              <input type="checkbox" checked={aiNotes} onChange={(e) => setAiNotes(e.target.checked)} />
+              Include pronunciation / grammar notes
+            </label>
+            {aiError && <div className="alert alert-err">{aiError}</div>}
+            <button type="submit" className="btn btn-primary" disabled={aiBusy || !aiTopic.trim()}>
+              <Wand2 size={16} /> {aiBusy ? 'Generating vocabulary set…' : 'Generate Set with AI'}
+            </button>
+          </form>
+
+          {aiGenerated && (
+            <div className="card stack-md">
+              <div className="row-between">
+                <div>
+                  <h3>{aiGenerated.title}</h3>
+                  <p style={{ fontSize: '0.86rem', color: 'var(--ink-muted)' }}>
+                    {aiGenerated.description || `${aiGenerated.languageAName} ↔ ${aiGenerated.languageBName}`} · {aiGenerated.cards.length} cards
+                  </p>
+                </div>
+                <button className="btn btn-secondary" onClick={() => void commitAiGenerated()}>
+                  Save & Sync Set
+                </button>
+              </div>
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>{aiGenerated.languageAName}</th>
+                      <th>{aiGenerated.languageBName}</th>
+                      <th>Notes</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {aiGenerated.cards.map((c, i) => (
+                      <tr key={i}>
+                        <td style={{ fontWeight: 600 }}>{c.languageA}</td>
+                        <td>{c.languageB}</td>
+                        <td style={{ color: 'var(--ink-muted)', fontSize: '0.84rem' }}>{c.notes}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
         </div>

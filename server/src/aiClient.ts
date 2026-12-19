@@ -6,6 +6,7 @@ import type {
   AiVocabResult,
   LautschriftTarget,
 } from './types.js';
+import { parseVocabJson, type ImportedSet } from './vocabJson.js';
 
 const BATCH_SIZE = 25;
 
@@ -329,4 +330,47 @@ ${payload}`;
     languageBName: suggestedLangB,
     cards: params.cards.map((orig) => updatedById.get(orig.id) ?? orig),
   };
+}
+
+export async function generateVocabularySetWithAi(params: {
+  config: AiConfigDTO;
+  topic: string;
+  languageAName: string;
+  languageBName: string;
+  count: number;
+  includeNotes: boolean;
+}): Promise<ImportedSet> {
+  validateAiConfig(params.config);
+  const topic = params.topic.trim();
+  if (!topic) throw new Error('Enter a topic to generate vocabulary for.');
+  const count = Math.max(3, Math.min(40, Math.round(params.count || 15)));
+  const langA = params.languageAName.trim() || 'German';
+  const langB = params.languageBName.trim() || 'Spanish';
+
+  const systemPrompt = `You are a meticulous language teacher creating high-utility vocabulary flashcards.
+Return ONLY valid JSON with no markdown fences and no extra commentary.
+Rules:
+- Always include grammatical articles with nouns (e.g., "der/die/das" in German, "el/la" in Spanish, "le/la" in French).
+- Keep spelling, capitalization, and accents 100% accurate.
+- Provide practical, natural vocabulary directly matching the requested topic and level.
+${params.includeNotes ? '- Include concise helpful notes (IPA pronunciation, gender hints, irregular forms, or short example phrase) in "notes".' : '- Set "notes" to an empty string "".'}`;
+
+  const userPrompt = `Generate ${count} vocabulary flashcards for the topic: "${topic}".
+Language A: ${langA}
+Language B: ${langB}
+
+Return ONLY JSON matching this exact shape:
+{
+  "title": "${topic}",
+  "description": "Short 1-line description",
+  "languageAName": "${langA}",
+  "languageBName": "${langB}",
+  "cards": [
+    { "languageA": "...", "languageB": "...", "notes": "..." }
+  ]
+}`;
+
+  const rawReply = await sendCompletion(params.config, systemPrompt, userPrompt, 4096);
+  const sets = parseVocabJson(rawReply, topic);
+  return sets[0];
 }

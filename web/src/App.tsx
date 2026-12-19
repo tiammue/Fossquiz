@@ -332,6 +332,31 @@ export const App: React.FC = () => {
             onOpenDifficult={() => setRoute({ name: 'difficult' })}
             onOpenBasics={() => setRoute({ name: 'basics' })}
             onStudyMulti={startMultiStudy}
+            onMergeSets={async (setIds) => {
+              const picked = library.filter((l) => setIds.includes(l.set.id));
+              if (picked.length < 2) return;
+              const seen = new Set<string>();
+              const mergedCards: Array<{ languageA: string; languageB: string; notes: string }> = [];
+              for (const p of picked) {
+                for (const c of p.cards) {
+                  const key = `${c.languageA.trim().toLowerCase()}|${c.languageB.trim().toLowerCase()}`;
+                  if (seen.has(key)) continue;
+                  seen.add(key);
+                  mergedCards.push({ languageA: c.languageA, languageB: c.languageB, notes: c.notes });
+                }
+              }
+              const ids = await localDb.importSets([
+                {
+                  title: picked.map((p) => p.set.title).join(' + ').slice(0, 64),
+                  description: `Merged from ${picked.length} sets (${mergedCards.length} unique cards)`,
+                  languageAName: picked[0].set.languageAName,
+                  languageBName: picked[0].set.languageBName,
+                  cards: mergedCards,
+                },
+              ]);
+              showToast(`Merged ${picked.length} sets (${mergedCards.length} unique cards)`);
+              if (ids[0]) setRoute({ name: 'set', setId: ids[0] });
+            }}
           />
         )}
 

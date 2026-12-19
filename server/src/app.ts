@@ -3,7 +3,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import cors from 'cors';
 import express, { type Express, type Request, type Response } from 'express';
-import { processVocabularyWithAi, testAiConnection } from './aiClient.js';
+import {
+  generateVocabularySetWithAi,
+  processVocabularyWithAi,
+  testAiConnection,
+} from './aiClient.js';
 import { AuthService } from './auth.js';
 import type { ServerConfig } from './config.js';
 import { FossquizDb } from './db.js';
@@ -523,14 +527,48 @@ export function createFossquizServer(config: ServerConfig): FossquizServerContex
     }
   });
 
+  app.post('/api/ai/generate', auth.requireAuth, async (req: Request, res: Response) => {
+    try {
+      const stored = loadStoredAiConfig();
+      if (!stored || !stored.apiKey) {
+        res.status(400).json({ error: 'No AI API key configured on server. Configure it in Settings.' });
+        return;
+      }
+      const generated = await generateVocabularySetWithAi({
+        config: stored,
+        topic: String(req.body?.topic ?? ''),
+        languageAName: String(req.body?.languageAName ?? 'German'),
+        languageBName: String(req.body?.languageBName ?? 'Spanish'),
+        count: Number(req.body?.count ?? 15),
+        includeNotes: req.body?.includeNotes !== false,
+      });
+      res.json(generated);
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'AI generation failed' });
+    }
+  });
+
   // =========================================================================
   // STATIC PWA FRONTEND SERVING (when web/dist exists)
   // =========================================================================
   if (fs.existsSync(config.webDistDir)) {
-    app.use(express.static(config.webDistDir, { index: false }));
+    app.use(
+      express.static(config.webDistDir, {
+        index: false,
+        setHeaders(res, filePath) {
+          const base = path.basename(filePath);
+          if (base === 'sw.js' || base === 'index.html' || base === 'manifest.webmanifest') {
+            res.setHeader('Cache-Control', 'no-cache');
+          } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          }
+        },
+      }),
+    );
     app.get(/^(?!\/api\/).*/, (_req: Request, res: Response) => {
       const indexHtml = path.join(config.webDistDir, 'index.html');
       if (fs.existsSync(indexHtml)) {
+        res.setHeader('Cache-Control', 'no-cache');
         res.sendFile(indexHtml);
       } else {
         res.status(404).send('PWA build not found.');

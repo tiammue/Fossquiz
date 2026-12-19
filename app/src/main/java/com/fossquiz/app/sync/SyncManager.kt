@@ -230,6 +230,9 @@ class SyncManager(
             } catch (e: Exception) {
                 val msg = e.message ?: "Sync failed"
                 _uiState.value = _uiState.value.copy(isSyncing = false, lastError = msg)
+                if (cfg.autoSyncEnabled) {
+                    SyncWorker.enqueueWhenConnected(appContext)
+                }
                 Result.failure(e)
             }
         }

@@ -9,6 +9,7 @@ import com.fossquiz.app.data.StudyRepository
 import com.fossquiz.app.spanish.SpanishVocabRepository
 import com.fossquiz.app.sync.SyncManager
 import com.fossquiz.app.sync.SyncSettingsManager
+import com.fossquiz.app.sync.SyncWorker
 import com.fossquiz.app.update.UpdateChecker
 
 class FossquizApp : Application() {
@@ -52,6 +53,10 @@ class FossquizApp : Application() {
         appSettings.onScopeChanged = triggerAutoSync
 
         if (syncSettingsManager.currentConfig().isConfigured) {
+            SyncWorker.updatePeriodicSchedule(
+                this,
+                enabled = syncSettingsManager.currentConfig().autoSyncEnabled,
+            )
             syncManager.scheduleAutoSync(delayMs = 500L)
         }
     }

@@ -42,6 +42,8 @@ interface Props {
 export const SpanishSrsView: React.FC<Props> = ({ library, spanishRows, scope, onToast }) => {
   const [reviewQueue, setReviewQueue] = useState<SpanishVocabRow[] | null>(null);
   const [showScopeConfig, setShowScopeConfig] = useState(false);
+  const [maxDue, setMaxDue] = useState<number>(() => Number(localStorage.getItem('fq_es_max_due') || 20));
+  const [maxNew, setMaxNew] = useState<number>(() => Number(localStorage.getItem('fq_es_max_new') || 8));
 
   const snapshot = useMemo(() => {
     const resolved = resolveStudyScope(library, scope);
@@ -51,9 +53,26 @@ export const SpanishSrsView: React.FC<Props> = ({ library, spanishRows, scope, o
       ? spanishRows.filter((r) => !r.sourceSetId)
       : [];
     const combined = [...unitItems, ...starterItems];
-    const dailyPlan = buildDailySessionPlan(combined);
-    return { resolved, combined, dailyPlan };
-  }, [library, spanishRows, scope]);
+    const dailyPlan = buildDailySessionPlan(combined, { maxDue, maxNew });
+
+    // 7-day due forecast
+    const now = new Date();
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const forecast = Array.from({ length: 7 }, (_, i) => {
+      const dayStart = todayStart + i * 86400000;
+      const dayEnd = dayStart + 86400000;
+      const dueCount = combined.filter((item) => {
+        if (item.reps <= 0) return false;
+        const dueMs = Date.parse(item.dueDate);
+        if (Number.isNaN(dueMs)) return i === 0;
+        return i === 0 ? dueMs < dayEnd : dueMs >= dayStart && dueMs < dayEnd;
+      }).length;
+      const label = i === 0 ? 'Today' : new Date(dayStart).toLocaleDateString(undefined, { weekday: 'short' });
+      return { label, dueCount };
+    });
+
+    return { resolved, combined, dailyPlan, forecast };
+  }, [library, spanishRows, scope, maxDue, maxNew]);
 
   async function setUpToUnit(setId: string | null) {
     await localDb.setDailyStudyScope({
@@ -164,6 +183,79 @@ export const SpanishSrsView: React.FC<Props> = ({ library, spanishRows, scope, o
           <button className="btn btn-ghost btn-sm" onClick={() => void handleReset()}>
             <RotateCcw size={15} /> Reset Progress
           </button>
+        </div>
+      </div>
+
+      {/* 7-Day Review Forecast & Session Limits */}
+      <div className="grid-2">
+        <div className="card stack-sm">
+          <div className="row-between">
+            <h3>7-Day Review Forecast</h3>
+            <span style={{ fontSize: '0.8rem', color: 'var(--ink-muted)' }}>Upcoming FSRS workload</span>
+          </div>
+          {(() => {
+            const maxF = Math.max(1, ...snapshot.forecast.map((f) => f.dueCount));
+            return (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 8, alignItems: 'end', height: 96, paddingTop: 8 }}>
+                {snapshot.forecast.map((f, i) => (
+                  <div key={i} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, height: '100%', justifyContent: 'flex-end' }}>
+                    <span style={{ fontSize: '0.72rem', color: 'var(--ink-muted)' }}>{f.dueCount || ''}</span>
+                    <div
+                      style={{
+                        width: '100%',
+                        maxWidth: 28,
+                        height: `${Math.max(5, (f.dueCount / maxF) * 58)}px`,
+                        background: i === 0 ? 'var(--primary)' : f.dueCount > 0 ? 'var(--secondary)' : 'var(--surface-variant)',
+                        borderRadius: 6,
+                      }}
+                    />
+                    <span style={{ fontSize: '0.72rem', color: 'var(--ink-muted)' }}>{f.label}</span>
+                  </div>
+                ))}
+              </div>
+            );
+          })()}
+        </div>
+
+        <div className="card stack-sm">
+          <h3>Daily Session Limits</h3>
+          <p style={{ fontSize: '0.84rem', color: 'var(--ink-muted)' }}>
+            Tune how many due & new cards appear in each daily review session.
+          </p>
+          <div className="grid-2">
+            <div>
+              <label className="label">Max Due Cards ({maxDue})</label>
+              <input
+                type="range"
+                min={5}
+                max={60}
+                step={5}
+                value={maxDue}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  setMaxDue(v);
+                  localStorage.setItem('fq_es_max_due', String(v));
+                }}
+                style={{ width: '100%' }}
+              />
+            </div>
+            <div>
+              <label className="label">Max New Cards ({maxNew})</label>
+              <input
+                type="range"
+                min={0}
+                max={30}
+                step={2}
+                value={maxNew}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  setMaxNew(v);
+                  localStorage.setItem('fq_es_max_new', String(v));
+                }}
+                style={{ width: '100%' }}
+              />
+            </div>
+          </div>
         </div>
       </div>
 
